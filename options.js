@@ -26,6 +26,7 @@
  */
 const DEFAULT_SETTINGS = {
     language: 'auto',
+    advancedMode: false,
     spamThreshold: -50,
     dryRun: true,
     monitorAllFolders: true,
@@ -58,7 +59,19 @@ const DEFAULT_SETTINGS = {
             }
         },
         spfIpMatch: { enabled: true, score: -40 },
-        spamKitFingerprint: { enabled: true, score: -80 }
+        spamKitFingerprint: { enabled: true, score: -80 },
+        headerAnomalies: {
+            enabled: true,
+            score: -25,
+            indicators: {
+                replyToMismatch: true,
+                iprevFail: true,
+                foreignDomainInFrom: true,
+                mailerTemplate: true,
+                serverSpamFlag: false
+            }
+        },
+        websiteDns: { enabled: true, score: -15 }
     }
 };
 
@@ -91,6 +104,9 @@ function mergeWithDefaults(saved) {
         if (defVal.providers) {
             mergedCheck.providers = Object.assign({}, defVal.providers, savedCheck.providers || {});
         }
+        if (defVal.indicators) {
+            mergedCheck.indicators = Object.assign({}, defVal.indicators, savedCheck.indicators || {});
+        }
         mergedChecks[key] = mergedCheck;
     }
     const whitelist = Array.isArray(saved.whitelist) ? saved.whitelist : [];
@@ -122,6 +138,7 @@ async function sendToBackground(payload) {
 
 // DOM elements – Settings
 const languageSelect = document.getElementById('languageSelect');
+const advancedModeToggle = document.getElementById('advancedModeToggle');
 const spamThresholdInput = document.getElementById('spamThreshold');
 const dryRunInput = document.getElementById('dryRun');
 const monitorAllFoldersInput = document.getElementById('monitorAllFolders');
@@ -192,6 +209,21 @@ const chkFields = {
     spamKitFingerprint: {
         enabled: document.getElementById('chk_spamKitFingerprint_enabled'),
         score: document.getElementById('chk_spamKitFingerprint_score')
+    },
+    headerAnomalies: {
+        enabled: document.getElementById('chk_headerAnomalies_enabled'),
+        score: document.getElementById('chk_headerAnomalies_score'),
+        indicators: {
+            replyToMismatch: document.getElementById('chk_ha_replyToMismatch'),
+            iprevFail: document.getElementById('chk_ha_iprevFail'),
+            foreignDomainInFrom: document.getElementById('chk_ha_foreignDomainInFrom'),
+            mailerTemplate: document.getElementById('chk_ha_mailerTemplate'),
+            serverSpamFlag: document.getElementById('chk_ha_serverSpamFlag')
+        }
+    },
+    websiteDns: {
+        enabled: document.getElementById('chk_websiteDns_enabled'),
+        score: document.getElementById('chk_websiteDns_score')
     }
 };
 
@@ -534,6 +566,9 @@ function populateSettingsForm(settings) {
     currentSettingsState = merged;
 
     languageSelect.value = ['auto', 'de', 'en'].includes(merged.language) ? merged.language : 'auto';
+    const isAdv = Boolean(merged.advancedMode);
+    if (advancedModeToggle) advancedModeToggle.checked = isAdv;
+    document.body.classList.toggle('advanced-mode', isAdv);
     spamThresholdInput.value = merged.spamThreshold ?? -50;
     dryRunInput.checked = Boolean(merged.dryRun);
     monitorAllFoldersInput.checked = merged.monitorAllFolders !== false;
@@ -571,9 +606,20 @@ function populateSettingsForm(settings) {
                 }
             }
         }
+        if (fields.indicators) {
+            const defInd = (DEFAULT_SETTINGS.checks[key] && DEFAULT_SETTINGS.checks[key].indicators) || {};
+            const indCfg = cfg.indicators || {};
+            for (const [iKey, iInput] of Object.entries(fields.indicators)) {
+                if (iInput) {
+                    const fallback = defInd[iKey] ?? true;
+                    iInput.checked = indCfg[iKey] !== undefined ? Boolean(indCfg[iKey]) : fallback;
+                }
+            }
+        }
     }
 
     syncDnsblProvidersState();
+    syncHeaderAnomaliesState();
     applyLanguage();
 }
 
@@ -611,10 +657,19 @@ function collectSettingsFromForm() {
                 }
             }
         }
+        if (fields.indicators) {
+            checks[key].indicators = {};
+            for (const [iKey, iInput] of Object.entries(fields.indicators)) {
+                if (iInput) {
+                    checks[key].indicators[iKey] = iInput.checked;
+                }
+            }
+        }
     }
 
     return {
         language: languageSelect.value || 'auto',
+        advancedMode: advancedModeToggle ? advancedModeToggle.checked : false,
         spamThreshold: Number(spamThresholdInput.value) || -50,
         dryRun: dryRunInput.checked,
         monitorAllFolders: monitorAllFoldersInput.checked,
@@ -681,7 +736,9 @@ function buildCheckPillsElement(checks) {
         ['domainAge', tr('pill_domainAge')],
         ['dnsbl', tr('pill_dnsbl')],
         ['spfIpMatch', tr('pill_spfIpMatch')],
-        ['spamKitFingerprint', tr('pill_spamKitFingerprint')]
+        ['spamKitFingerprint', tr('pill_spamKitFingerprint')],
+        ['headerAnomalies', tr('pill_headerAnomalies')],
+        ['websiteDns', tr('pill_websiteDns')]
     ];
     for (const [key, label] of labels) {
         const c = checks[key];
@@ -1110,12 +1167,38 @@ function syncDnsblProvidersState() {
     }
 }
 
+function syncHeaderAnomaliesState() {
+    const isEnabled = chkFields.headerAnomalies && chkFields.headerAnomalies.enabled ? chkFields.headerAnomalies.enabled.checked : true;
+    if (chkFields.headerAnomalies && chkFields.headerAnomalies.indicators) {
+        for (const input of Object.values(chkFields.headerAnomalies.indicators)) {
+            if (input) {
+                input.disabled = !isEnabled;
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Event listeners
 // ---------------------------------------------------------------------------
 
 if (chkFields.dnsbl && chkFields.dnsbl.enabled) {
     chkFields.dnsbl.enabled.addEventListener('change', syncDnsblProvidersState);
+}
+if (chkFields.headerAnomalies && chkFields.headerAnomalies.enabled) {
+    chkFields.headerAnomalies.enabled.addEventListener('change', syncHeaderAnomaliesState);
+}
+if (advancedModeToggle) {
+    advancedModeToggle.addEventListener('change', async () => {
+        const isAdv = advancedModeToggle.checked;
+        document.body.classList.toggle('advanced-mode', isAdv);
+        currentSettingsState.advancedMode = isAdv;
+        try {
+            await persistSettings(currentSettingsState);
+        } catch (err) {
+            console.warn('Could not save advancedMode setting:', err);
+        }
+    });
 }
 
 // Event listeners – Language switch (applied and saved immediately)

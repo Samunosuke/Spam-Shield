@@ -111,7 +111,9 @@ function buildCheckPills(checks, lang) {
         ['domainAge', t('pill_domainAge', {}, lang)],
         ['dnsbl', t('pill_dnsbl', {}, lang)],
         ['spfIpMatch', t('pill_spfIpMatch', {}, lang)],
-        ['spamKitFingerprint', t('pill_spamKitFingerprint', {}, lang)]
+        ['spamKitFingerprint', t('pill_spamKitFingerprint', {}, lang)],
+        ['headerAnomalies', t('pill_headerAnomalies', {}, lang)],
+        ['websiteDns', t('pill_websiteDns', {}, lang)]
     ];
     const disabledTxt = t('status_disabled', {}, lang).toLowerCase();
     const pills = [];

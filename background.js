@@ -93,6 +93,7 @@ async function moveMessageToInbox(message, sourceFolder = null) {
  */
 const DEFAULT_SETTINGS = {
     language: 'auto',
+    advancedMode: false,
     spamThreshold: -50,
     dryRun: true,
     monitorAllFolders: true,
@@ -155,6 +156,21 @@ const DEFAULT_SETTINGS = {
         spamKitFingerprint: {
             enabled: true,
             score: -80
+        },
+        headerAnomalies: {
+            enabled: true,
+            score: -25,
+            indicators: {
+                replyToMismatch: true,
+                iprevFail: true,
+                foreignDomainInFrom: true,
+                mailerTemplate: true,
+                serverSpamFlag: false
+            }
+        },
+        websiteDns: {
+            enabled: true,
+            score: -15
         }
     }
 };
@@ -505,7 +521,9 @@ async function buildBannerPayload(message, settings, evaluation) {
             ['domainAge', L('pill_domainAge')],
             ['dnsbl', L('pill_dnsbl')],
             ['spfIpMatch', L('pill_spfIpMatch')],
-            ['spamKitFingerprint', L('pill_spamKitFingerprint')]
+            ['spamKitFingerprint', L('pill_spamKitFingerprint')],
+            ['headerAnomalies', L('pill_headerAnomalies')],
+            ['websiteDns', L('pill_websiteDns')]
         ]
     };
 }
@@ -870,6 +888,9 @@ async function getSettings() {
             const mergedCheck = Object.assign({}, defVal, savedCheck);
             if (defVal.providers) {
                 mergedCheck.providers = Object.assign({}, defVal.providers, savedCheck.providers || {});
+            }
+            if (defVal.indicators) {
+                mergedCheck.indicators = Object.assign({}, defVal.indicators, savedCheck.indicators || {});
             }
             mergedChecks[key] = mergedCheck;
         }
@@ -1461,331 +1482,7 @@ function getRegistrableDomain(domain) {
  */
 async function validateDomainDetailed(domain, dkimSig, customSettings = null, headers = null, senderEmail = null) {
     const settings = customSettings || await getSettings();
-    const cfg = settings.checks || DEFAULT_SETTINGS.checks;
-    const checks = {};
-    let score = 0;
-
-    // 0a. Whitelist check (Whitelist always takes precedence over Blacklist and all DNS checks)
-    const whiteMatch = matchListRule(senderEmail, domain, settings.whitelist);
-    if (whiteMatch) {
-        console.log(`Sender ${senderEmail || domain} matched Whitelist rule: ${whiteMatch}`);
-        checks.whitelist = {
-            enabled: true,
-            passed: true,
-            scoreDelta: 0,
-            info: L('info_whitelisted', { rule: whiteMatch })
-        };
-        return {
-            score: 0,
-            isSpam: false,
-            whitelisted: true,
-            matchedRule: whiteMatch,
-            checks
-        };
-    }
-
-    // 0b. Blacklist check
-    const blackMatch = matchListRule(senderEmail, domain, settings.blacklist);
-    if (blackMatch) {
-        console.log(`Sender ${senderEmail || domain} matched Blacklist rule: ${blackMatch}`);
-        checks.blacklist = {
-            enabled: true,
-            passed: false,
-            scoreDelta: -1000,
-            info: L('info_blacklisted', { rule: blackMatch })
-        };
-        return {
-            score: -1000,
-            isSpam: true,
-            blacklisted: true,
-            matchedRule: blackMatch,
-            checks
-        };
-    }
-
-    // Perform A and MX record lookups in parallel
-    const [aRecordData, mxRecordData] = await Promise.all([
-        getDNSEntry(domain, 'A', true),
-        getDNSEntry(domain, 'MX', true)
-    ]);
-
-    const isNxDomain = (aRecordData && aRecordData.Status === 3) || (mxRecordData && mxRecordData.Status === 3);
-    const hasARecord = Boolean(aRecordData && aRecordData.Status === 0 && Array.isArray(aRecordData.Answer) && aRecordData.Answer.length > 0);
-    const hasMXRecord = Boolean(mxRecordData && mxRecordData.Status === 0 && Array.isArray(mxRecordData.Answer) && mxRecordData.Answer.length > 0);
-
-    let hasAAAARecord = false;
-    if (!isNxDomain && !hasARecord && !hasMXRecord) {
-        const aaaaRecordData = await getDNSEntry(domain, 'AAAA', true);
-        hasAAAARecord = Boolean(aaaaRecordData && aaaaRecordData.Status === 0 && Array.isArray(aaaaRecordData.Answer) && aaaaRecordData.Answer.length > 0);
-    }
-
-    const domainExists = !isNxDomain && (hasARecord || hasMXRecord || hasAAAARecord);
-
-    // 1. Domain existence check
-    if (cfg.domainExists && cfg.domainExists.enabled) {
-        const delta = domainExists ? 0 : Number(cfg.domainExists.score ?? -100);
-        score += delta;
-        checks.domainExists = {
-            enabled: true,
-            passed: domainExists,
-            scoreDelta: delta,
-            info: domainExists
-                ? L('info_dns_active', { records: [hasARecord ? 'A' : null, hasAAAARecord ? 'AAAA' : null, hasMXRecord ? 'MX' : null].filter(Boolean).join('/') })
-                : (isNxDomain ? L('info_nxdomain') : L('info_no_a_aaaa_mx'))
-        };
-
-        if (!domainExists && cfg.domainExists.stopOnFail !== false) {
-            console.log('The domain has no A/AAAA/MX record or does not exist:', domain);
-            return {
-                score,
-                isSpam: score < settings.spamThreshold,
-                checks
-            };
-        }
-    } else {
-        checks.domainExists = { enabled: false, passed: domainExists, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 2. DNSSEC check
-    const hasDNSSEC = Boolean((aRecordData && aRecordData.AD === true) || (mxRecordData && mxRecordData.AD === true));
-    if (cfg.dnssec && cfg.dnssec.enabled) {
-        const delta = hasDNSSEC ? 0 : Number(cfg.dnssec.score ?? -10);
-        score += delta;
-        if (!hasDNSSEC) {
-            console.log('The domain has no valid DNSSEC signature:', domain);
-        }
-        checks.dnssec = {
-            enabled: true,
-            passed: hasDNSSEC,
-            scoreDelta: delta,
-            info: hasDNSSEC ? L('info_dnssec_valid') : L('info_dnssec_none')
-        };
-    } else {
-        checks.dnssec = { enabled: false, passed: hasDNSSEC, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 3. MX record check
-    if (cfg.mx && cfg.mx.enabled) {
-        const delta = hasMXRecord ? 0 : Number(cfg.mx.score ?? -20);
-        score += delta;
-        if (!hasMXRecord) {
-            console.log('The domain has no MX record:', domain);
-        }
-        checks.mx = {
-            enabled: true,
-            passed: hasMXRecord,
-            scoreDelta: delta,
-            info: hasMXRecord ? L('info_mx_present', { count: mxRecordData.Answer.length }) : L('info_mx_none')
-        };
-    } else {
-        checks.mx = { enabled: false, passed: hasMXRecord, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 4. SPF record check
-    let spfRecord = null;
-    if ((cfg.spf && cfg.spf.enabled) || (cfg.spfIpMatch && cfg.spfIpMatch.enabled) || (cfg.spamKitFingerprint && cfg.spamKitFingerprint.enabled)) {
-        spfRecord = await getSPFRecord(domain);
-    }
-
-    if (cfg.spf && cfg.spf.enabled) {
-        const hasSPF = spfRecord != null;
-        const delta = hasSPF ? 0 : Number(cfg.spf.score ?? -50);
-        score += delta;
-        if (!hasSPF) {
-            console.log('Invalid/NO SPF record for the domain:', domain);
-        }
-        checks.spf = {
-            enabled: true,
-            passed: hasSPF,
-            scoreDelta: delta,
-            info: hasSPF ? spfRecord.replace(/"/g, '') : L('info_spf_none')
-        };
-    } else {
-        checks.spf = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 5. DKIM record check
-    if (cfg.dkim && cfg.dkim.enabled) {
-        const dkimInfo = getDKIMInfo(dkimSig);
-        if (!dkimInfo || !dkimInfo.selector) {
-            console.log('Missing DKIM signature or selector for the domain:', domain);
-            const delta = Number(cfg.dkim.score ?? -20);
-            score += delta;
-            checks.dkim = {
-                enabled: true,
-                passed: false,
-                scoreDelta: delta,
-                info: L('info_dkim_no_header')
-            };
-        } else {
-            const dkimDomain = dkimInfo.domain || domain;
-            const dkimRecord = await getDKIMRecord(dkimDomain, dkimInfo.selector);
-            const hasDKIM = dkimRecord != null;
-            const delta = hasDKIM ? 0 : Number(cfg.dkim.score ?? -20);
-            score += delta;
-            if (!hasDKIM) {
-                console.log('Invalid/NO DKIM record for the domain:', dkimDomain);
-            }
-            checks.dkim = {
-                enabled: true,
-                passed: hasDKIM,
-                scoreDelta: delta,
-                info: hasDKIM
-                    ? L('info_dkim_found', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
-                    : L('info_dkim_missing', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
-            };
-        }
-    } else {
-        checks.dkim = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 6. DMARC record & policy check (_dmarc.<domain>)
-    let dmarcRes = null;
-    if ((cfg.dmarc && cfg.dmarc.enabled) || (cfg.spamKitFingerprint && cfg.spamKitFingerprint.enabled)) {
-        dmarcRes = await getDMARCRecord(domain);
-    }
-
-    if (cfg.dmarc && cfg.dmarc.enabled) {
-        const penalizeNone = cfg.dmarc.penalizeNone !== false;
-        let passed = false;
-        let info = L('info_dmarc_none');
-
-        if (dmarcRes && dmarcRes.record) {
-            if (dmarcRes.policy === 'reject' || dmarcRes.policy === 'quarantine') {
-                passed = true;
-                info = L('info_dmarc_active', { policy: dmarcRes.policy });
-            } else if (dmarcRes.policy === 'none') {
-                passed = !penalizeNone;
-                info = penalizeNone
-                    ? L('info_dmarc_p_none_penalized')
-                    : L('info_dmarc_p_none_ok');
-            } else {
-                passed = true;
-                info = L('info_dmarc_present', { record: dmarcRes.record });
-            }
-        }
-
-        const delta = passed ? 0 : Number(cfg.dmarc.score ?? -20);
-        score += delta;
-        checks.dmarc = {
-            enabled: true,
-            passed,
-            scoreDelta: delta,
-            info
-        };
-    } else {
-        checks.dmarc = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 7. Domain Registration Age (RDAP check for Newly Registered Domains)
-    if (cfg.domainAge && cfg.domainAge.enabled) {
-        const minAgeDays = Math.max(1, Number(cfg.domainAge.minAgeDays) || 90);
-        const ageRes = await getDomainAgeRDAP(domain);
-
-        if (!ageRes.available) {
-            // Do not penalize TLDs that do not offer public RDAP (e.g. .de)
-            checks.domainAge = {
-                enabled: true,
-                passed: true,
-                scoreDelta: 0,
-                info: L('info_rdap_unavailable', { reason: ageRes.reason || L('info_rdap_skipped') })
-            };
-        } else {
-            const isOldEnough = ageRes.ageDays >= minAgeDays;
-            const delta = isOldEnough ? 0 : Number(cfg.domainAge.score ?? -40);
-            score += delta;
-            const regDateShort = ageRes.regDate ? ageRes.regDate.slice(0, 10) : '';
-            checks.domainAge = {
-                enabled: true,
-                passed: isOldEnough,
-                scoreDelta: delta,
-                info: isOldEnough
-                    ? L('info_age_ok', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
-                    : L('info_age_young', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
-            };
-        }
-    } else {
-        checks.domainAge = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // Extract IPv4 from A record or Received header for DNSBL & SPF-IP checks
-    const aRecordIps = (hasARecord && Array.isArray(aRecordData.Answer))
-        ? aRecordData.Answer.filter(r => r.type === 1 && typeof r.data === 'string').map(r => r.data.trim())
-        : [];
-    const senderIp = extractSenderIPFromHeaders(headers);
-
-    // 8. DNSBL (Domain & IP Blacklist check via DoH)
-    if (cfg.dnsbl && cfg.dnsbl.enabled) {
-        const ipToCheck = senderIp || (aRecordIps.length > 0 ? aRecordIps[0] : null);
-        const providers = (cfg.dnsbl && cfg.dnsbl.providers) || (DEFAULT_SETTINGS.checks.dnsbl && DEFAULT_SETTINGS.checks.dnsbl.providers);
-        const activeProvidersCount = Object.values(providers || {}).filter(Boolean).length;
-        if (activeProvidersCount === 0) {
-            checks.dnsbl = { enabled: true, passed: true, scoreDelta: 0, info: L('status_disabled') };
-        } else {
-            const minHits = Math.max(1, Number(cfg.dnsbl.minHits ?? 1));
-            const blRes = await checkDNSBL(domain, ipToCheck, providers);
-            const hitCount = blRes.lists.length;
-            const passed = hitCount < minHits;
-            const delta = passed ? 0 : Number(cfg.dnsbl.score ?? -80);
-            score += delta;
-
-            let infoText;
-            if (hitCount === 0) {
-                infoText = ipToCheck ? L('info_dnsbl_clean_ip', { ip: ipToCheck }) : L('info_dnsbl_clean_dom');
-            } else if (passed) {
-                infoText = L('info_dnsbl_below_min', { count: hitCount, min: minHits, lists: blRes.lists.join('; ') });
-            } else {
-                infoText = L('info_dnsbl_listed', { lists: blRes.lists.join('; ') });
-            }
-
-            checks.dnsbl = {
-                enabled: true,
-                passed,
-                scoreDelta: delta,
-                info: infoText
-            };
-        }
-    } else {
-        checks.dnsbl = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 9. SPF Sender-IP / Authentication-Results Verification
-    if (cfg.spfIpMatch && cfg.spfIpMatch.enabled) {
-        const spfEval = evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps);
-        const passed = spfEval.passed;
-        const delta = passed ? 0 : Number(cfg.spfIpMatch.score ?? -40);
-        score += delta;
-        checks.spfIpMatch = {
-            enabled: true,
-            passed,
-            scoreDelta: delta,
-            info: spfEval.info
-        };
-    } else {
-        checks.spfIpMatch = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    // 10. Spam-Kit DNS Generator Fingerprint check (purely DNS-based, zero direct HTTP calls to unknown servers)
-    if (cfg.spamKitFingerprint && cfg.spamKitFingerprint.enabled) {
-        const kitEval = evaluateSpamKitFingerprint(domain, aRecordIps, mxRecordData, spfRecord, dmarcRes);
-        const passed = !kitEval.detected;
-        const delta = passed ? 0 : Number(cfg.spamKitFingerprint.score ?? -80);
-        score += delta;
-        checks.spamKitFingerprint = {
-            enabled: true,
-            passed,
-            scoreDelta: delta,
-            info: kitEval.info
-        };
-    } else {
-        checks.spamKitFingerprint = { enabled: false, passed: null, scoreDelta: 0, info: L('status_disabled') };
-    }
-
-    return {
-        score,
-        isSpam: score < settings.spamThreshold,
-        checks
-    };
+    return new DomainValidator(domain, dkimSig, settings, headers, senderEmail).validate();
 }
 
 /**
@@ -2189,82 +1886,49 @@ function evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps = [])
  * @returns {{ detected: boolean, info: string, indicators: string[] }}
  */
 function evaluateSpamKitFingerprint(domain, aRecordIps, mxRecordData, spfRecord, dmarcRes) {
+    return SpamKitDetector.evaluate(domain, aRecordIps, mxRecordData, spfRecord, dmarcRes);
+}
+
+/**
+ * Evaluates local email headers for spam/phishing anomalies without any network requests.
+ * Supports per-indicator toggles and per-indicator score penalties.
+ * @param {object|null} headers Full message headers dictionary
+ * @param {string} domain Sender domain
+ * @param {object} cfg headerAnomalies check config
+ * @returns {{ detected: boolean, count: number, delta: number, indicators: string[], info: string }}
+ */
+function evaluateHeaderAnomalies(headers, domain, cfg) {
+    return HeaderAnomalyDetector.evaluate(headers, domain, cfg);
+}
+
+/**
+ * Checks via DoH whether the sender domain (apex or www.<domain>) has web-hosting DNS records (A/AAAA).
+ * @param {string} domain
+ * @param {boolean} hasARecord
+ * @param {boolean} hasAAAARecord
+ * @returns {Promise<{ passed: boolean, info: string }>}
+ */
+async function evaluateWebsiteDns(domain, hasARecord, hasAAAARecord) {
+    if (hasARecord || hasAAAARecord) {
+        return { passed: true, info: L('info_webdns_apex_ok') };
+    }
     const cleanDom = (domain || '').toLowerCase().trim();
-    const rootDom = getRegistrableDomain(cleanDom) || cleanDom;
-    const dnsIndicators = [];
-
-    // Indicator 1: Automated DMARC generator string:
-    // "v=DMARC1; p=none; rua=mailto:postmaster@<domain>; ruf=mailto:dmarc@<domain>"
-    if (dmarcRes && dmarcRes.record && dmarcRes.policy === 'none') {
-        const dmarcClean = dmarcRes.record.toLowerCase();
-        if (dmarcClean.includes(`rua=mailto:postmaster@${cleanDom}`) && dmarcClean.includes(`ruf=mailto:dmarc@${cleanDom}`)) {
-            dnsIndicators.push(L('info_kit_dmarc'));
-        }
+    if (!cleanDom || cleanDom.startsWith('www.')) {
+        return { passed: false, info: L('info_webdns_missing') };
     }
 
-    // Indicator 2: Self-referential MX ("10 <domain>.") combined with raw IP-only SPF ("v=spf1 a mx ip4:... -all")
-    const mxAnswers = (mxRecordData && Array.isArray(mxRecordData.Answer)) ? mxRecordData.Answer : [];
-    const hasSelfMx10 = mxAnswers.length === 1 &&
-        typeof mxAnswers[0].data === 'string' &&
-        mxAnswers[0].data.trim().toLowerCase().replace(/\.$/, '') === `10 ${cleanDom}`;
-
-    const cleanSpf = spfRecord ? spfRecord.replace(/"/g, '').trim().toLowerCase() : '';
-    const isRawIpSpfTemplate = /^v=spf1\s+a\s+mx(?:\s+ip4:[0-9./]+)+\s+-all$/i.test(cleanSpf);
-
-    if (hasSelfMx10 && isRawIpSpfTemplate) {
-        dnsIndicators.push(L('info_kit_mx_spf'));
+    const wwwDom = `www.${cleanDom}`;
+    const wwwA = await getDNSEntry(wwwDom, 'A', true);
+    if (wwwA && wwwA.Status === 0 && Array.isArray(wwwA.Answer) && wwwA.Answer.length > 0) {
+        return { passed: true, info: L('info_webdns_www_ok') };
     }
 
-    // Indicator 3: Redundant A-record IP explicitly duplicated inside "v=spf1 a mx ip4:<A-IP> -all"
-    if (isRawIpSpfTemplate && Array.isArray(aRecordIps) && aRecordIps.length > 0) {
-        const spfIps = (cleanSpf.match(/\bip4:(\d{1,3}(?:\.\d{1,3}){3})\b/g) || []).map(s => s.replace(/^ip4:/, ''));
-        const duplicateAIp = aRecordIps.find(ip => spfIps.includes(ip));
-        if (duplicateAIp) {
-            dnsIndicators.push(L('info_kit_dup_ip', { ip: duplicateAIp }));
-        }
+    const wwwAAAA = await getDNSEntry(wwwDom, 'AAAA', true);
+    if (wwwAAAA && wwwAAAA.Status === 0 && Array.isArray(wwwAAAA.Answer) && wwwAAAA.Answer.length > 0) {
+        return { passed: true, info: L('info_webdns_www_ok') };
     }
 
-    // Indicator 4: Snowshoe multi-IP same /24 subnet in SPF (e.g. 3 IPs from same /24 subnet)
-    if (cleanSpf) {
-        const ipMatches = cleanSpf.match(/\bip4:(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b/g) || [];
-        const prefixes = ipMatches.map(m => m.replace(/^ip4:/, '').split('.').slice(0, 3).join('.'));
-        const prefixCounts = {};
-        for (const p of prefixes) {
-            prefixCounts[p] = (prefixCounts[p] || 0) + 1;
-        }
-        const snowshoePrefix = Object.keys(prefixCounts).find(p => prefixCounts[p] >= 2);
-        if (snowshoePrefix && isRawIpSpfTemplate) {
-            dnsIndicators.push(L('info_kit_snowshoe', { count: prefixCounts[snowshoePrefix], prefix: snowshoePrefix }));
-        }
-    }
-
-    // Indicator 5: Disposable random subdomain with its own self-MX (e.g. gottlieb.relusnelar.org, denesik.heatrica.shop)
-    const commonSubdomains = new Set(['mail', 'www', 'smtp', 'mx', 'newsletter', 'news', 'info', 'service', 'support', 'shop', 'billing', 'noreply', 'no-reply', 'bounce', 'em', 'email', 'mta']);
-    if (cleanDom !== rootDom) {
-        const subPrefix = cleanDom.slice(0, cleanDom.length - rootDom.length - 1);
-        if (subPrefix && !commonSubdomains.has(subPrefix) && hasSelfMx10) {
-            dnsIndicators.push(L('info_kit_subdomain', { sub: subPrefix }));
-        }
-    }
-
-    // Flag as spam-kit when at least 2 generator indicators match simultaneously
-    const detected = dnsIndicators.length >= 2;
-
-    if (detected) {
-        return {
-            detected: true,
-            indicators: dnsIndicators,
-            info: L('info_kit_detected', { indicators: dnsIndicators.join(' + ') })
-        };
-    }
-
-    return {
-        detected: false,
-        indicators: dnsIndicators,
-        info: dnsIndicators.length > 0
-            ? L('info_kit_single', { indicator: dnsIndicators[0] })
-            : L('info_kit_clean')
-    };
+    return { passed: false, info: L('info_webdns_missing') };
 }
 
 /**

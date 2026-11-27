@@ -693,6 +693,33 @@ button.btn-danger {
   overflow-wrap: anywhere;
 }
 
+body:not(.advanced-mode) .advanced-only,
+body:not(.advanced-mode) .settings-table th:nth-child(3),
+body:not(.advanced-mode) .settings-table td:nth-child(3),
+body:not(.advanced-mode) .settings-table th:nth-child(4),
+body:not(.advanced-mode) .settings-table td:nth-child(4) {
+  display: none !important;
+}
+
+.advanced-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.advanced-mode-toggle input {
+  margin: 0;
+  cursor: pointer;
+}
+
 .diag-checks {
   min-width: 440px;
 }

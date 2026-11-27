@@ -17,6 +17,9 @@
       </div>
       <div class="btn-row">
         <span id="saveStatus" class="status-toast"></span>
+        <label class="advanced-mode-toggle" data-i18n-title="opt_advanced_mode_title" title="Zeigt alle erweiterten Score-Gewichtungen und Detail-Optionen an">
+          <input type="checkbox" id="advancedModeToggle"> <span data-i18n="opt_advanced_mode_label">Expertenmodus</span>
+        </label>
         <button id="clearCacheBtn" data-i18n-title="opt_clear_cache_title" title="Leert den In-Memory-Cache für DNS- und RDAP-Abfragen">
           <span data-i18n="opt_clear_cache_btn">🔄 DNS/RDAP-Cache leeren</span> (<span id="cacheCount">0</span>)
         </button>
@@ -74,7 +77,7 @@
           <input type="checkbox" id="monitorAllFolders">
         </div>
 
-        <div class="form-row">
+        <div class="form-row advanced-only">
           <div>
             <label for="maxLogEntries" data-i18n="opt_max_log_label">Anzahl Einträge in der Live-Diagnose (Letzte X E-Mails)</label>
             <span class="hint" data-i18n="opt_max_log_hint">Wie viele geprüfte E-Mails im Diagnose-Protokoll gespeichert werden sollen.</span>
@@ -98,7 +101,7 @@
           <input type="checkbox" id="autoCheckOnDisplay">
         </div>
 
-        <div class="form-row">
+        <div class="form-row advanced-only">
           <div>
             <label for="tagEvaluatedMessages" data-i18n="opt_tag_messages_label">Score &amp; Status als Thunderbird-Schlagwort (Tag) setzen</label>
             <span class="hint" data-i18n-html="opt_tag_messages_hint">Heftet geprüften E-Mails ein farbiges Schlagwort an (z. B. <em>Spam Shield: OK</em> / <em>Spam</em>), sichtbar in der Thunderbird-Spalte „Schlagworte“.</span>
@@ -206,7 +209,7 @@
               <td>
                 <strong data-i18n="chk8_title">8. DNS-Blacklist (Domain &amp; Server-IP)</strong>
                 <div class="muted" style="font-size:11px;" data-i18n="chk8_desc">Prüft Domain und Einlieferungs-/A-Record-IP gegen konfigurierte DNS-Blacklists.</div>
-                <div class="dnsbl-providers-list" style="margin-top: 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px; font-size: 11px;">
+                <div class="dnsbl-providers-list advanced-only" style="margin-top: 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px; font-size: 11px;">
                   <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk8_prov_nordspam_title">
                     <input type="checkbox" id="chk_dnsbl_prov_nordspam"> <span data-i18n="chk8_prov_nordspam">Nordspam (Domain &amp; IP)</span>
                   </label>
@@ -250,6 +253,41 @@
                 <div class="muted" style="font-size:11px;" data-i18n-html="chk10_desc">Erkennt automatisiert generierte Fake-/Spam-Domains (wie <code>esourl.org</code>, <code>*.relusnelar.org</code>, <code>logicvanta.info</code>, <code>*.heatrica.shop</code>, <code>initives.org</code>) anhand kombinierter DNS-Baukasten-Muster (Self-MX <code>10 &lt;domain&gt;</code> + Raw-IP-SPF + Generator-DMARC + Snowshoe-Subdomains).</div>
               </td>
               <td><input type="number" id="chk_spamKitFingerprint_score" step="5" max="0" min="-500"></td>
+              <td class="muted" style="font-size:11px;">–</td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" id="chk_headerAnomalies_enabled"></td>
+              <td>
+                <strong data-i18n="chk11_title">11. Header- &amp; Impersonation-Anomalien (je Treffer)</strong>
+                <div class="muted" style="font-size:11px;" data-i18n="chk11_desc">Prüft E-Mail-Header lokal (ohne Netzwerkabfragen) auf verdächtige Abweichungen. Der Score wird pro erkanntem Merkmal abgezogen.</div>
+                <div class="header-anomalies-list advanced-only" style="margin-top: 6px; display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 4px; font-size: 11px;">
+                  <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk11_ind_replyto_title">
+                    <input type="checkbox" id="chk_ha_replyToMismatch"> <span data-i18n="chk11_ind_replyto">Reply-To-Domain-Abweichung</span>
+                  </label>
+                  <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk11_ind_iprev_title">
+                    <input type="checkbox" id="chk_ha_iprevFail"> <span data-i18n="chk11_ind_iprev">Reverse-DNS-Fehler (iprev=fail)</span>
+                  </label>
+                  <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk11_ind_foreign_title">
+                    <input type="checkbox" id="chk_ha_foreignDomainInFrom"> <span data-i18n="chk11_ind_foreign">Fremde Domain im Absender-Namen</span>
+                  </label>
+                  <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk11_ind_mailer_title">
+                    <input type="checkbox" id="chk_ha_mailerTemplate"> <span data-i18n="chk11_ind_mailer">Gefälschter X-Mailer / Template-ID</span>
+                  </label>
+                  <label style="display:flex; align-items:center; gap:4px;" data-i18n-title="chk11_ind_spamflag_title">
+                    <input type="checkbox" id="chk_ha_serverSpamFlag"> <span data-i18n="chk11_ind_spamflag">Provider-Spam-Flag (X-Spam-Flag)</span>
+                  </label>
+                </div>
+              </td>
+              <td><input type="number" id="chk_headerAnomalies_score" step="5" max="0" min="-500"></td>
+              <td class="muted" style="font-size:11px;" data-i18n="chk11_opt_per_hit">Pro Treffer</td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" id="chk_websiteDns_enabled"></td>
+              <td>
+                <strong data-i18n="chk12_title">12. Website-DNS vorhanden (Apex / www)</strong>
+                <div class="muted" style="font-size:11px;" data-i18n-html="chk12_desc">Prüft per DoH, ob für die Absender-Domain oder <code>www.&lt;domain&gt;</code> mindestens ein Web-DNS-Eintrag (<code>A</code>/<code>AAAA</code>) existiert.</div>
+              </td>
+              <td><input type="number" id="chk_websiteDns_score" step="5" max="0" min="-500"></td>
               <td class="muted" style="font-size:11px;">–</td>
             </tr>
           </tbody>

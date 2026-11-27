@@ -2,6 +2,25 @@
 
 All notable changes to **Spam Shield** are documented in this file.
 
+## [1.9.0] - 2026-11-27
+
+### Added
+- **Header & Impersonation Anomalies Check (`background.js`, `options.html`, `options.js`, `popup.js`, `i18n.js`):**
+  - Added purely local header analysis (zero network requests) with individual toggles and per-indicator penalties (`-25` default per hit):
+    - `Reply-To` registrable domain mismatch against `From` domain
+    - Reverse DNS failure (`iprev=fail` in `Authentication-Results`)
+    - Foreign domain embedded in `From` display name (known TLDs) or local-part URL/path patterns (ignoring dotted usernames like `first.last@...`)
+    - Forged personal `X-Mailer` (e.g. `iPhone Mail`) combined with bulk headers (`Feedback-ID` / `List-Unsubscribe`) or unexpanded template placeholders in `Message-ID`
+    - Upstream mail server spam flags (`X-Spam-Flag: YES` / `UI-InboundReport: junk:`, default: off)
+- **Website DNS Presence Check (`background.js`, `options.html`, `options.js`, `popup.js`, `i18n.js`):**
+  - Checks via existing Cloudflare DoH whether the sender domain or `www.<domain>` has web-hosting DNS records (`A`/`AAAA`).
+- **Normal vs. Advanced Settings Mode (`options.html`, `options.js`, `styles.css`, `i18n.js`):**
+  - Added an **Advanced Mode** toggle in the Options header (default: off / Normal Mode) that hides granular score weights, sub-check checkboxes, DNSBL provider grids, and advanced fields for a cleaner default UI.
+
+### Changed
+- **Modularized Evaluation Logic (`checks.js`, `background.js`, `manifest.json`):**
+  - Extracted `DomainValidator`, `HeaderAnomalyDetector`, and `SpamKitDetector` into `checks.js` (loaded before `background.js` in `manifest.json`) with small single-purpose methods and shared `runCheck` / `runSyncCheck` helpers, keeping `validateDomainDetailed`, `evaluateHeaderAnomalies`, and `evaluateSpamKitFingerprint` as backwards-compatible wrappers.
+
 ## [1.8.1] - 2026-11-26
 
 ### Fixed
