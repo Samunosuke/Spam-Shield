@@ -193,6 +193,15 @@ const I18N_MESSAGES = {
         chk12_desc: 'Prüft per DoH, ob für die Absender-Domain oder <code>www.&lt;domain&gt;</code> mindestens ein Web-DNS-Eintrag (<code>A</code>/<code>AAAA</code>) existiert.',
         opt_advanced_mode_label: 'Expertenmodus',
         opt_advanced_mode_title: 'Zeigt alle erweiterten Score-Gewichtungen und Detail-Optionen an',
+        opt_privacy_card_title: '🔒 Datenschutz & Externe Netzwerkabfragen (Opt-In)',
+        opt_privacy_card_desc: 'Externe Abfragen sind <strong>standardmäßig deaktiviert</strong>. Solange beide Optionen aus sind, arbeitet Spam Shield vollständig lokal (Whitelist/Blacklist, Header-Anomalien, <code>Authentication-Results</code>). Es werden <strong>niemals</strong> E-Mail-Texte, Betreffzeilen, Empfängeradressen oder Anhänge übertragen.',
+        opt_enable_doh_label: 'DNS-over-HTTPS-Abfragen (Cloudflare DoH) aktivieren',
+        opt_enable_doh_hint: '<strong>Dienst:</strong> <code>https://cloudflare-dns.com/dns-query</code><br><strong>Übermittelte Daten pro geprüfter E-Mail:</strong> Absender-Domain (<code>A</code>/<code>AAAA</code>/<code>MX</code>/<code>TXT</code>/SPF/<code>_dmarc</code>/<code>www.</code>), DKIM-Selektor &amp; -Domain (<code>&lt;selector&gt;._domainkey.&lt;domain&gt;</code>) sowie DNSBL-Abfragehosts (aus Absender-Domain und <code>Received</code>-Header-IP).',
+        opt_enable_rdap_label: 'RDAP-Domain-Alter-Abfragen aktivieren',
+        opt_enable_rdap_hint: '<strong>Dienste:</strong> <code>https://data.iana.org/rdap/dns.json</code> (öffentliche TLD-Serverliste, ohne E-Mail-Daten) sowie der zuständige HTTPS-RDAP-Server der jeweiligen Domain-Endung.<br><strong>Übermittelte Daten pro geprüfter E-Mail:</strong> Die registrierbare Absender-Domain (z. B. <code>example.com</code>).',
+        opt_net_status_all: 'DoH & RDAP aktiv',
+        opt_net_status_partial: 'Teilweise aktiv',
+        opt_net_status_offline: 'Nur lokal (Offline)',
 
         opt_save_btn: '💾 Einstellungen speichern',
         opt_reset_btn: '↺ Standardwerte wiederherstellen',
@@ -376,6 +385,8 @@ const I18N_MESSAGES = {
         info_webdns_apex_ok: 'Web-DNS vorhanden (Apex A/AAAA)',
         info_webdns_www_ok: 'Web-DNS vorhanden (www A/AAAA)',
         info_webdns_missing: 'Kein Web-DNS-Eintrag für Domain oder www vorhanden',
+        info_doh_optin_off: 'Deaktiviert – DoH-Abfragen in den Einstellungen aktivieren (Opt-In)',
+        info_rdap_optin_off: 'Deaktiviert – RDAP-Abfragen in den Einstellungen aktivieren (Opt-In)',
 
         // Action labels in log entries
         act_no_domain: 'Keine Domain erkannt',
@@ -582,6 +593,15 @@ const I18N_MESSAGES = {
         chk12_desc: 'Checks via DoH whether the sender domain or <code>www.&lt;domain&gt;</code> has at least one web DNS record (<code>A</code>/<code>AAAA</code>).',
         opt_advanced_mode_label: 'Advanced Mode',
         opt_advanced_mode_title: 'Shows all advanced score weights and detailed sub-options',
+        opt_privacy_card_title: '🔒 Privacy & External Network Lookups (Opt-In)',
+        opt_privacy_card_desc: 'External lookups are <strong>disabled by default</strong>. While both toggles are off, Spam Shield operates strictly locally (Whitelist/Blacklist, Header Anomalies, <code>Authentication-Results</code>). No email bodies, subjects, recipient addresses, or attachments are ever sent.',
+        opt_enable_doh_label: 'Enable DNS-over-HTTPS lookups (Cloudflare DoH)',
+        opt_enable_doh_hint: '<strong>Service:</strong> <code>https://cloudflare-dns.com/dns-query</code><br><strong>Data sent per scanned email:</strong> Sender domain (<code>A</code>/<code>AAAA</code>/<code>MX</code>/<code>TXT</code>/SPF/<code>_dmarc</code>/<code>www.</code>), DKIM selector &amp; domain (<code>&lt;selector&gt;._domainkey.&lt;domain&gt;</code>), and DNSBL query hosts (built from sender domain and <code>Received</code>-header IP).',
+        opt_enable_rdap_label: 'Enable RDAP domain-age lookups',
+        opt_enable_rdap_hint: '<strong>Services:</strong> <code>https://data.iana.org/rdap/dns.json</code> (public TLD server list, no email data sent) and the authoritative HTTPS RDAP server for the sender domain\'s TLD.<br><strong>Data sent per scanned email:</strong> The registrable sender domain (e.g. <code>example.com</code>).',
+        opt_net_status_all: 'DoH & RDAP active',
+        opt_net_status_partial: 'Partially active',
+        opt_net_status_offline: 'Local only (Offline)',
 
         opt_save_btn: '💾 Save Settings',
         opt_reset_btn: '↺ Restore Defaults',
@@ -765,6 +785,8 @@ const I18N_MESSAGES = {
         info_webdns_apex_ok: 'Web DNS present (Apex A/AAAA)',
         info_webdns_www_ok: 'Web DNS present (www A/AAAA)',
         info_webdns_missing: 'No web DNS record found for domain or www',
+        info_doh_optin_off: 'Disabled – enable DoH lookups in Settings (Opt-In)',
+        info_rdap_optin_off: 'Disabled – enable RDAP lookups in Settings (Opt-In)',
 
         // Action labels in log entries
         act_no_domain: 'No domain detected',

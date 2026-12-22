@@ -720,6 +720,24 @@ body:not(.advanced-mode) .settings-table td:nth-child(4) {
   cursor: pointer;
 }
 
+.privacy-optin-card {
+  border-left: 4px solid var(--accent, #3b82f6);
+}
+
+.privacy-optin-row {
+  align-items: flex-start;
+  padding: 8px 0;
+}
+
+.privacy-optin-row input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.optin-disabled-row {
+  opacity: 0.5;
+}
+
 .diag-checks {
   min-width: 440px;
 }

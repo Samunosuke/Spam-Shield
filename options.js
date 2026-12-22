@@ -27,6 +27,8 @@
 const DEFAULT_SETTINGS = {
     language: 'auto',
     advancedMode: false,
+    enableDoHLookups: false,
+    enableRdapLookups: false,
     spamThreshold: -50,
     dryRun: true,
     monitorAllFolders: true,
@@ -139,6 +141,9 @@ async function sendToBackground(payload) {
 // DOM elements – Settings
 const languageSelect = document.getElementById('languageSelect');
 const advancedModeToggle = document.getElementById('advancedModeToggle');
+const enableDoHLookupsInput = document.getElementById('enableDoHLookups');
+const enableRdapLookupsInput = document.getElementById('enableRdapLookups');
+const networkStatusBadge = document.getElementById('networkStatusBadge');
 const spamThresholdInput = document.getElementById('spamThreshold');
 const dryRunInput = document.getElementById('dryRun');
 const monitorAllFoldersInput = document.getElementById('monitorAllFolders');
@@ -569,6 +574,8 @@ function populateSettingsForm(settings) {
     const isAdv = Boolean(merged.advancedMode);
     if (advancedModeToggle) advancedModeToggle.checked = isAdv;
     document.body.classList.toggle('advanced-mode', isAdv);
+    if (enableDoHLookupsInput) enableDoHLookupsInput.checked = merged.enableDoHLookups === true;
+    if (enableRdapLookupsInput) enableRdapLookupsInput.checked = merged.enableRdapLookups === true;
     spamThresholdInput.value = merged.spamThreshold ?? -50;
     dryRunInput.checked = Boolean(merged.dryRun);
     monitorAllFoldersInput.checked = merged.monitorAllFolders !== false;
@@ -620,6 +627,7 @@ function populateSettingsForm(settings) {
 
     syncDnsblProvidersState();
     syncHeaderAnomaliesState();
+    syncOptInState();
     applyLanguage();
 }
 
@@ -670,6 +678,8 @@ function collectSettingsFromForm() {
     return {
         language: languageSelect.value || 'auto',
         advancedMode: advancedModeToggle ? advancedModeToggle.checked : false,
+        enableDoHLookups: enableDoHLookupsInput ? enableDoHLookupsInput.checked : false,
+        enableRdapLookups: enableRdapLookupsInput ? enableRdapLookupsInput.checked : false,
         spamThreshold: Number(spamThresholdInput.value) || -50,
         dryRun: dryRunInput.checked,
         monitorAllFolders: monitorAllFoldersInput.checked,
@@ -1178,9 +1188,66 @@ function syncHeaderAnomaliesState() {
     }
 }
 
+/**
+ * Updates visual dimming on DoH/RDAP-dependent check rows and the network status badge.
+ */
+function syncOptInState() {
+    const dohOn = enableDoHLookupsInput ? enableDoHLookupsInput.checked : false;
+    const rdapOn = enableRdapLookupsInput ? enableRdapLookupsInput.checked : false;
+
+    const dohKeys = ['domainExists', 'dnssec', 'mx', 'spf', 'dkim', 'dmarc', 'dnsbl', 'spamKitFingerprint', 'websiteDns'];
+    for (const key of dohKeys) {
+        const el = chkFields[key] && chkFields[key].enabled;
+        const row = el && el.closest ? el.closest('tr') : null;
+        if (row) row.classList.toggle('optin-disabled-row', !dohOn);
+    }
+
+    const rdapEl = chkFields.domainAge && chkFields.domainAge.enabled;
+    const rdapRow = rdapEl && rdapEl.closest ? rdapEl.closest('tr') : null;
+    if (rdapRow) rdapRow.classList.toggle('optin-disabled-row', !rdapOn);
+
+    if (networkStatusBadge) {
+        if (dohOn && rdapOn) {
+            networkStatusBadge.className = 'badge badge-ok';
+            networkStatusBadge.textContent = tr('opt_net_status_all');
+        } else if (dohOn || rdapOn) {
+            networkStatusBadge.className = 'badge badge-warn';
+            networkStatusBadge.textContent = tr('opt_net_status_partial');
+        } else {
+            networkStatusBadge.className = 'badge badge-warn';
+            networkStatusBadge.textContent = tr('opt_net_status_offline');
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Event listeners
 // ---------------------------------------------------------------------------
+
+if (enableDoHLookupsInput) {
+    enableDoHLookupsInput.addEventListener('change', async () => {
+        currentSettingsState.enableDoHLookups = enableDoHLookupsInput.checked;
+        syncOptInState();
+        try {
+            await persistSettings(currentSettingsState);
+            flashSaveStatus(tr('toast_saved'));
+        } catch (err) {
+            console.warn('Could not save enableDoHLookups setting:', err);
+        }
+    });
+}
+if (enableRdapLookupsInput) {
+    enableRdapLookupsInput.addEventListener('change', async () => {
+        currentSettingsState.enableRdapLookups = enableRdapLookupsInput.checked;
+        syncOptInState();
+        try {
+            await persistSettings(currentSettingsState);
+            flashSaveStatus(tr('toast_saved'));
+        } catch (err) {
+            console.warn('Could not save enableRdapLookups setting:', err);
+        }
+    });
+}
 
 if (chkFields.dnsbl && chkFields.dnsbl.enabled) {
     chkFields.dnsbl.enabled.addEventListener('change', syncDnsblProvidersState);

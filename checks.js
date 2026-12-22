@@ -320,29 +320,74 @@ class DomainValidator {
         const listResult = this.checkAccessLists();
         if (listResult) return listResult;
 
-        this.dns = await this.fetchBaseDns();
+        const allowDoH = this.settings.enableDoHLookups === true;
+        const allowRdap = this.settings.enableRdapLookups === true;
 
-        const shouldStop = this.runDomainExists();
-        if (shouldStop) {
-            return {
-                score: this.score,
-                isSpam: this.score < this.settings.spamThreshold,
-                checks: this.checks
+        if (allowDoH) {
+            this.dns = await this.fetchBaseDns();
+
+            const shouldStop = this.runDomainExists();
+            if (shouldStop) {
+                return {
+                    score: this.score,
+                    isSpam: this.score < this.settings.spamThreshold,
+                    checks: this.checks
+                };
+            }
+
+            this.runSyncCheck('dnssec', () => this.evalDnssec(), this.dns.hasDNSSEC);
+            this.runSyncCheck('mx', () => this.evalMx(), this.dns.hasMXRecord);
+
+            await this.runSpf();
+            await this.runCheck('dkim', () => this.evalDkim());
+            await this.runDmarc();
+        } else {
+            this.dns = {
+                aRecordData: null,
+                mxRecordData: null,
+                isNxDomain: false,
+                hasARecord: false,
+                hasMXRecord: false,
+                hasAAAARecord: false,
+                domainExists: true,
+                hasDNSSEC: false,
+                aRecordIps: []
             };
+            const dohOffInfo = L('info_doh_optin_off');
+            for (const key of ['domainExists', 'dnssec', 'mx', 'spf', 'dkim', 'dmarc']) {
+                this.checks[key] = { enabled: false, passed: null, scoreDelta: 0, info: dohOffInfo };
+            }
         }
 
-        this.runSyncCheck('dnssec', () => this.evalDnssec(), this.dns.hasDNSSEC);
-        this.runSyncCheck('mx', () => this.evalMx(), this.dns.hasMXRecord);
+        if (allowRdap) {
+            await this.runCheck('domainAge', () => this.evalDomainAge());
+        } else {
+            this.checks.domainAge = { enabled: false, passed: null, scoreDelta: 0, info: L('info_rdap_optin_off') };
+        }
 
-        await this.runSpf();
-        await this.runCheck('dkim', () => this.evalDkim());
-        await this.runDmarc();
-        await this.runCheck('domainAge', () => this.evalDomainAge());
-        await this.runCheck('dnsbl', () => this.evalDnsbl());
+        if (allowDoH) {
+            await this.runCheck('dnsbl', () => this.evalDnsbl());
+        } else {
+            this.checks.dnsbl = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+        }
+
+        // spfIpMatch still evaluates local Authentication-Results headers even without DoH
         this.runSyncCheck('spfIpMatch', () => this.evalSpfIpMatch());
-        this.runSyncCheck('spamKitFingerprint', () => this.evalSpamKit());
+
+        if (allowDoH) {
+            this.runSyncCheck('spamKitFingerprint', () => this.evalSpamKit());
+        } else {
+            this.checks.spamKitFingerprint = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+        }
+
+        // headerAnomalies is always 100% local (zero network calls)
         this.runSyncCheck('headerAnomalies', () => this.evalHeaderAnomalies());
-        await this.runCheck('websiteDns', () => evaluateWebsiteDns(this.domain, this.dns.hasARecord, this.dns.hasAAAARecord));
+
+        if (allowDoH) {
+            await this.runCheck('websiteDns', () => evaluateWebsiteDns(this.domain, this.dns.hasARecord, this.dns.hasAAAARecord));
+        } else {
+            this.checks.websiteDns = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+        }
 
         return {
             score: this.score,

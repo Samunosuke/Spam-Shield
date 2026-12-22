@@ -16,6 +16,11 @@ All notable changes to **Spam Shield** are documented in this file.
   - Checks via existing Cloudflare DoH whether the sender domain or `www.<domain>` has web-hosting DNS records (`A`/`AAAA`).
 - **Normal vs. Advanced Settings Mode (`options.html`, `options.js`, `styles.css`, `i18n.js`):**
   - Added an **Advanced Mode** toggle in the Options header (default: off / Normal Mode) that hides granular score weights, sub-check checkboxes, DNSBL provider grids, and advanced fields for a cleaner default UI.
+- **Explicit Opt-In for External Lookups (`background.js`, `checks.js`, `options.html`, `options.js`, `styles.css`, `i18n.js`):**
+  - Made both Cloudflare DoH (`enableDoHLookups`) and RDAP (`enableRdapLookups`) lookups **opt-in and off by default** with hard guards before every `fetch()` call, satisfying Mozilla ATN review requirements.
+  - Added a prominent **Privacy & External Network Lookups (Opt-In)** card at the top of `options.html` disclosing each service and all transmitted data fields in DE/EN.
+  - Local checks (`Whitelist`, `Blacklist`, `Header Anomalies`, and header-based `Authentication-Results` checks) continue to operate offline with zero network calls.
+  - Opens `options.html` automatically on fresh install (`runtime.onInstalled` with `reason === 'install'`) so new users can review and enable the opt-in lookups.
 
 ### Changed
 - **Modularized Evaluation Logic (`checks.js`, `background.js`, `manifest.json`):**

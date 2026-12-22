@@ -94,6 +94,8 @@ async function moveMessageToInbox(message, sourceFolder = null) {
 const DEFAULT_SETTINGS = {
     language: 'auto',
     advancedMode: false,
+    enableDoHLookups: false,
+    enableRdapLookups: false,
     spamThreshold: -50,
     dryRun: true,
     monitorAllFolders: true,
@@ -191,6 +193,8 @@ let g_SCAN_STATE = {
  * Currently configured UI language preference ('auto' | 'de' | 'en'), kept in sync with storage.
  */
 let g_LANG = 'auto';
+let g_ENABLE_DOH = false;
+let g_ENABLE_RDAP = false;
 
 /**
  * Translates a key from i18n.js using the currently configured UI language.
@@ -204,6 +208,14 @@ function L(key, params = {}) {
 
 // Initialize context menus on startup/install
 initExtension();
+
+if (messenger.runtime && messenger.runtime.onInstalled) {
+    messenger.runtime.onInstalled.addListener((details) => {
+        if (details && details.reason === 'install' && typeof messenger.runtime.openOptionsPage === 'function') {
+            messenger.runtime.openOptionsPage().catch(() => {});
+        }
+    });
+}
 
 async function initExtension() {
     try {
@@ -227,6 +239,8 @@ if (messenger.storage && messenger.storage.onChanged) {
             return;
         }
         const nextLang = changes.settings.newValue.language || 'auto';
+        g_ENABLE_DOH = changes.settings.newValue.enableDoHLookups === true;
+        g_ENABLE_RDAP = changes.settings.newValue.enableRdapLookups === true;
         if (nextLang !== g_LANG) {
             g_LANG = nextLang;
             g_RDAP_CACHE.clear();
@@ -898,6 +912,8 @@ async function getSettings() {
         const blacklist = Array.isArray(saved.blacklist) ? saved.blacklist : [];
         const merged = Object.assign({}, cloneDefaults(), saved, { checks: mergedChecks, whitelist, blacklist });
         g_LANG = merged.language || 'auto';
+        g_ENABLE_DOH = merged.enableDoHLookups === true;
+        g_ENABLE_RDAP = merged.enableRdapLookups === true;
         return merged;
     } catch (err) {
         console.warn('Failed to load settings from storage, using defaults:', err);
@@ -1540,6 +1556,9 @@ async function getDMARCRecord(domain) {
  * @returns {Promise<Map<string, string>>}
  */
 async function getRdapTldMap() {
+    if (!g_ENABLE_RDAP) {
+        return new Map();
+    }
     if (g_RDAP_TLD_MAP) {
         return g_RDAP_TLD_MAP;
     }
@@ -1591,6 +1610,9 @@ async function getRdapTldMap() {
  * @returns {Promise<{ available: boolean, ageDays?: number, regDate?: string, reason?: string }>}
  */
 async function getDomainAgeRDAP(domain) {
+    if (!g_ENABLE_RDAP) {
+        return { available: false, reason: L('info_rdap_optin_off') };
+    }
     const rootDomain = getRegistrableDomain(domain);
     if (!rootDomain || !rootDomain.includes('.')) {
         return { available: false, reason: L('info_rdap_invalid_domain') };
@@ -2066,7 +2088,7 @@ async function hasDomainMXRecord(domain) {
  * @returns {Promise<object|null>} the result data (response.json()) of the response of the fetch request
  */
 async function getDNSEntry(domain, type, returnRawStatus = false) {
-    if (!domain) {
+    if (!domain || !g_ENABLE_DOH) {
         return null;
     }
 
