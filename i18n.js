@@ -89,12 +89,22 @@ const I18N_MESSAGES = {
 
         // Options Page UI
         opt_page_title: 'Spam Shield – Konfiguration & Live-Diagnose',
+        nav_settings: 'Allgemein & Datenschutz',
+        nav_checks: 'Prüfregeln & Scores',
+        nav_lists: 'Whitelist & Blacklist',
+        nav_tools: 'Scan & Domain-Tester',
+        nav_diagnostics: 'Live-Diagnose',
         opt_header_title: 'Spam Shield – Konfiguration & Live-Diagnose',
         opt_header_subtitle: 'Konfiguriere Prüfregeln, Whitelist/Blacklist & Score-Gewichtungen, starte manuelle Ordnerprüfungen und überwache die letzten Bewertungen in Echtzeit.',
         opt_clear_cache_btn: '🔄 DNS/RDAP-Cache leeren',
         opt_clear_cache_title: 'Leert den In-Memory-Cache für DNS- und RDAP-Abfragen',
         opt_scan_running: 'Ordnerprüfung läuft…',
         opt_scan_progress: 'Prüfe "{source}": {processed} von {total} E-Mails ({spam} Spam)…',
+        opt_scan_paused: 'Pausiert "{source}": {processed} von {total} E-Mails ({spam} Spam)',
+        opt_scan_pause_btn: '⏸ Pause',
+        opt_scan_resume_btn: '▶ Weiter',
+        opt_scan_cancel_btn: '⏹ Abbrechen',
+        scan_cancelled: 'Prüfung abgebrochen: {processed} von {total} E-Mails geprüft ({spam} Spam).',
 
         // Card 1: Filter Configuration & Scores
         opt_card_config_title: '⚙️ Filter-Konfiguration & Scores',
@@ -116,6 +126,15 @@ const I18N_MESSAGES = {
         opt_tag_messages_hint: 'Heftet geprüften E-Mails ein farbiges Schlagwort an (z. B. <em>Spam Shield: OK</em> / <em>Spam</em>), sichtbar in der Thunderbird-Spalte „Schlagworte“.',
         opt_move_wl_inbox_label: 'Whitelist-E-Mails aus dem Spam-Ordner in den Posteingang verschieben',
         opt_move_wl_inbox_hint: 'Wenn aktiv, wird beim Hinzufügen einer E-Mail oder Domain zur Whitelist eine im Spam-/Junk-Ordner liegende Mail automatisch in den Posteingang verschoben.',
+        opt_cache_heading: 'DNS- & RDAP-Cache',
+        opt_cache_persist_label: 'Cache dauerhaft speichern (über Neustarts hinweg)',
+        opt_cache_persist_hint: 'Speichert DNS- und RDAP-Antworten lokal in Thunderbird (storage.local), damit Domains nicht nach jedem Neustart erneut abgefragt werden.',
+        opt_cache_dns_ttl_label: 'DNS-Cache-Dauer (Minuten)',
+        opt_cache_dns_ttl_hint: 'Wie lange DoH-DNS-Einträge zwischengespeichert werden (Standard: 60 Min.).',
+        opt_cache_rdap_ttl_label: 'RDAP-Cache-Dauer (Minuten)',
+        opt_cache_rdap_ttl_hint: 'Wie lange Domain-Alter-Abfragen zwischengespeichert werden (Standard: 1440 Min. = 24 Std.).',
+        opt_cache_max_entries_label: 'Max. Einträge pro Cache',
+        opt_cache_max_entries_hint: 'Begrenzt die Speichergröße (älteste Einträge werden automatisch entfernt; Standard: 1000).',
 
         // Message Display Banner & Tags
         banner_unchecked: 'Noch nicht von Spam Shield geprüft',
@@ -489,12 +508,22 @@ const I18N_MESSAGES = {
 
         // Options Page UI
         opt_page_title: 'Spam Shield – Configuration & Live Diagnostics',
+        nav_settings: 'General & Privacy',
+        nav_checks: 'Checks & Scores',
+        nav_lists: 'Whitelist & Blacklist',
+        nav_tools: 'Scan & Domain Tester',
+        nav_diagnostics: 'Live Diagnostics',
         opt_header_title: 'Spam Shield – Configuration & Live Diagnostics',
         opt_header_subtitle: 'Configure validation rules, Whitelist/Blacklist & score weights, run manual folder scans, and monitor recent evaluations in real time.',
         opt_clear_cache_btn: '🔄 Clear DNS/RDAP Cache',
         opt_clear_cache_title: 'Clears the in-memory cache for DNS and RDAP lookups',
         opt_scan_running: 'Folder scan in progress…',
         opt_scan_progress: 'Scanning "{source}": {processed} of {total} emails ({spam} Spam)…',
+        opt_scan_paused: 'Paused "{source}": {processed} of {total} emails ({spam} Spam)',
+        opt_scan_pause_btn: '⏸ Pause',
+        opt_scan_resume_btn: '▶ Resume',
+        opt_scan_cancel_btn: '⏹ Cancel',
+        scan_cancelled: 'Scan cancelled: {processed} of {total} emails scanned ({spam} Spam).',
 
         // Card 1: Filter Configuration & Scores
         opt_card_config_title: '⚙️ Filter Configuration & Scores',
@@ -516,6 +545,15 @@ const I18N_MESSAGES = {
         opt_tag_messages_hint: 'Applies a colored tag (e.g. <em>Spam Shield: OK</em> / <em>Spam</em>) visible in Thunderbird’s "Tags" message list column.',
         opt_move_wl_inbox_label: 'Move Whitelisted Emails from Spam Folder to Inbox',
         opt_move_wl_inbox_hint: 'When enabled, adding an email or domain to the Whitelist automatically moves the message from the Spam/Junk folder to the Inbox.',
+        opt_cache_heading: 'DNS & RDAP Cache',
+        opt_cache_persist_label: 'Persist cache across restarts',
+        opt_cache_persist_hint: 'Stores DNS and RDAP responses locally in Thunderbird (storage.local) so domains are not re-queried after every restart.',
+        opt_cache_dns_ttl_label: 'DNS cache duration (minutes)',
+        opt_cache_dns_ttl_hint: 'How long DoH DNS entries are cached (default: 60 min).',
+        opt_cache_rdap_ttl_label: 'RDAP cache duration (minutes)',
+        opt_cache_rdap_ttl_hint: 'How long domain age lookups are cached (default: 1440 min = 24 h).',
+        opt_cache_max_entries_label: 'Max entries per cache',
+        opt_cache_max_entries_hint: 'Caps storage size (oldest entries are evicted automatically; default: 1000).',
 
         // Message Display Banner & Tags
         banner_unchecked: 'Not yet checked by Spam Shield',
@@ -834,13 +872,36 @@ function resolveLanguage(langPref = 'auto') {
 }
 
 /**
+ * Shared language preference ('auto' | 'de' | 'en') used by tr() across contexts.
+ */
+let g_I18N_LANG = 'auto';
+
+/**
+ * Updates the active language preference used by tr() and as the default for t().
+ * @param {string} [langPref='auto']
+ */
+function setI18nLanguage(langPref = 'auto') {
+    g_I18N_LANG = langPref || 'auto';
+}
+
+/**
+ * Translates a key into the active language (set via setI18nLanguage) and interpolates {placeholder} tokens.
+ * @param {string} key
+ * @param {Record<string, string|number>} [params={}]
+ * @returns {string}
+ */
+function tr(key, params = {}) {
+    return t(key, params, g_I18N_LANG);
+}
+
+/**
  * Translates a key into the resolved language and interpolates {placeholder} tokens.
  * @param {string} key
  * @param {Record<string, string|number>} [params={}]
- * @param {string} [langPref='auto']
+ * @param {string} [langPref=g_I18N_LANG]
  * @returns {string}
  */
-function t(key, params = {}, langPref = 'auto') {
+function t(key, params = {}, langPref = g_I18N_LANG) {
     const lang = resolveLanguage(langPref);
     const dict = I18N_MESSAGES[lang] || I18N_MESSAGES.de;
     let template = dict[key] !== undefined ? dict[key] : (I18N_MESSAGES.de[key] !== undefined ? I18N_MESSAGES.de[key] : key);

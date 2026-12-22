@@ -37,6 +37,12 @@ const DEFAULT_SETTINGS = {
     autoCheckOnDisplay: false,
     tagEvaluatedMessages: false,
     moveWhitelistedToInbox: true,
+    cache: {
+        persist: true,
+        dnsTtlMinutes: 60,
+        rdapTtlMinutes: 1440,
+        maxEntries: 1000
+    },
     whitelist: [],
     blacklist: [],
     checks: {
@@ -113,7 +119,8 @@ function mergeWithDefaults(saved) {
     }
     const whitelist = Array.isArray(saved.whitelist) ? saved.whitelist : [];
     const blacklist = Array.isArray(saved.blacklist) ? saved.blacklist : [];
-    return Object.assign({}, base, saved, { checks: mergedChecks, whitelist, blacklist });
+    const cache = Object.assign({}, base.cache, saved.cache || {});
+    return Object.assign({}, base, saved, { checks: mergedChecks, cache, whitelist, blacklist });
 }
 
 /**
@@ -152,6 +159,10 @@ const showMessageBannerInput = document.getElementById('showMessageBanner');
 const autoCheckOnDisplayInput = document.getElementById('autoCheckOnDisplay');
 const tagEvaluatedMessagesInput = document.getElementById('tagEvaluatedMessages');
 const moveWhitelistedToInboxInput = document.getElementById('moveWhitelistedToInbox');
+const persistCacheInput = document.getElementById('persistCache');
+const cacheDnsTtlMinInput = document.getElementById('cacheDnsTtlMin');
+const cacheRdapTtlMinInput = document.getElementById('cacheRdapTtlMin');
+const cacheMaxEntriesInput = document.getElementById('cacheMaxEntries');
 const currentModeBadge = document.getElementById('currentModeBadge');
 const saveStatus = document.getElementById('saveStatus');
 const clearCacheBtn = document.getElementById('clearCacheBtn');
@@ -265,8 +276,8 @@ let pendingImportTarget = 'both';
 // DOM elements – Folder Scan & Domain Tester
 const folderSelect = document.getElementById('folderSelect');
 const scanSelectedFolderBtn = document.getElementById('scanSelectedFolderBtn');
-const scanActiveFolderBtn = document.getElementById('scanActiveFolderBtn');
-const scanSelectedMsgsBtn = document.getElementById('scanSelectedMsgsBtn');
+const togglePauseScanBtn = document.getElementById('togglePauseScanBtn');
+const cancelScanBtn = document.getElementById('cancelScanBtn');
 const folderScanResult = document.getElementById('folderScanResult');
 const scanBanner = document.getElementById('scanBanner');
 const scanText = document.getElementById('scanText');
@@ -317,10 +328,6 @@ let lastFolderList = null;
  * @param {object} [params={}] Placeholder values, e.g. { count: 3 } for "{count}".
  * @returns {string} The localized and interpolated text.
  */
-function tr(key, params = {}) {
-    return t(key, params, currentSettingsState.language || 'auto');
-}
-
 /**
  * Returns the BCP 47 locale code used for date/time formatting in the diagnostics table.
  * @returns {string} 'de-DE' when the effective UI language is German, otherwise 'en-US'.
@@ -416,6 +423,7 @@ function getRegistrableDomain(domain) {
  * dynamically generated parts (badge, chips, table, folder dropdown) are re-rendered.
  */
 function applyLanguage() {
+    setI18nLanguage(currentSettingsState.language || 'auto');
     applyI18nToDOM(currentSettingsState.language || 'auto');
     updateModeBadge(currentSettingsState.dryRun);
     renderRuleLists(currentSettingsState);
@@ -584,6 +592,11 @@ function populateSettingsForm(settings) {
     if (autoCheckOnDisplayInput) autoCheckOnDisplayInput.checked = Boolean(merged.autoCheckOnDisplay);
     if (tagEvaluatedMessagesInput) tagEvaluatedMessagesInput.checked = Boolean(merged.tagEvaluatedMessages);
     if (moveWhitelistedToInboxInput) moveWhitelistedToInboxInput.checked = merged.moveWhitelistedToInbox !== false;
+    const cacheCfg = merged.cache || DEFAULT_SETTINGS.cache;
+    if (persistCacheInput) persistCacheInput.checked = cacheCfg.persist !== false;
+    if (cacheDnsTtlMinInput) cacheDnsTtlMinInput.value = cacheCfg.dnsTtlMinutes ?? 60;
+    if (cacheRdapTtlMinInput) cacheRdapTtlMinInput.value = cacheCfg.rdapTtlMinutes ?? 1440;
+    if (cacheMaxEntriesInput) cacheMaxEntriesInput.value = cacheCfg.maxEntries ?? 1000;
 
     const checks = merged.checks || {};
     for (const [key, fields] of Object.entries(chkFields)) {
@@ -688,6 +701,12 @@ function collectSettingsFromForm() {
         autoCheckOnDisplay: autoCheckOnDisplayInput ? autoCheckOnDisplayInput.checked : false,
         tagEvaluatedMessages: tagEvaluatedMessagesInput ? tagEvaluatedMessagesInput.checked : false,
         moveWhitelistedToInbox: moveWhitelistedToInboxInput ? moveWhitelistedToInboxInput.checked : true,
+        cache: {
+            persist: persistCacheInput ? persistCacheInput.checked : true,
+            dnsTtlMinutes: Math.min(1440, Math.max(5, Number(cacheDnsTtlMinInput && cacheDnsTtlMinInput.value) || 60)),
+            rdapTtlMinutes: Math.min(10080, Math.max(15, Number(cacheRdapTtlMinInput && cacheRdapTtlMinInput.value) || 1440)),
+            maxEntries: Math.min(5000, Math.max(100, Number(cacheMaxEntriesInput && cacheMaxEntriesInput.value) || 1000))
+        },
         whitelist: Array.isArray(currentSettingsState.whitelist) ? currentSettingsState.whitelist : [],
         blacklist: Array.isArray(currentSettingsState.blacklist) ? currentSettingsState.blacklist : [],
         checks
@@ -1034,24 +1053,35 @@ function updateScanBanner(scanState) {
     if (!scanState || !scanState.running) {
         scanBanner.classList.add('hidden');
         scanSelectedFolderBtn.disabled = false;
-        scanActiveFolderBtn.disabled = false;
-        scanSelectedMsgsBtn.disabled = false;
+        if (togglePauseScanBtn) {
+            togglePauseScanBtn.disabled = false;
+            togglePauseScanBtn.textContent = tr('opt_scan_pause_btn');
+        }
+        if (cancelScanBtn) cancelScanBtn.disabled = false;
         return;
     }
 
     scanBanner.classList.remove('hidden');
     scanSelectedFolderBtn.disabled = true;
-    scanActiveFolderBtn.disabled = true;
-    scanSelectedMsgsBtn.disabled = true;
 
     const pct = scanState.total > 0 ? Math.round((scanState.processed / scanState.total) * 100) : 0;
-    scanText.textContent = tr('opt_scan_progress', {
+    const isPaused = Boolean(scanState.paused);
+    const isCancelled = Boolean(scanState.cancelled);
+    scanText.textContent = tr(isPaused ? 'opt_scan_paused' : 'opt_scan_progress', {
         source: scanState.sourceName,
         processed: scanState.processed,
         total: scanState.total,
         spam: scanState.spamCount
     });
     scanProgressFill.style.width = `${pct}%`;
+
+    if (togglePauseScanBtn) {
+        togglePauseScanBtn.disabled = isCancelled;
+        togglePauseScanBtn.textContent = tr(isPaused ? 'opt_scan_resume_btn' : 'opt_scan_pause_btn');
+    }
+    if (cancelScanBtn) {
+        cancelScanBtn.disabled = isCancelled;
+    }
 }
 
 /**
@@ -1177,6 +1207,10 @@ function syncDnsblProvidersState() {
     }
 }
 
+/**
+ * Enables or disables the individual header anomaly indicator checkboxes
+ * depending on whether the primary headerAnomalies check is enabled.
+ */
 function syncHeaderAnomaliesState() {
     const isEnabled = chkFields.headerAnomalies && chkFields.headerAnomalies.enabled ? chkFields.headerAnomalies.enabled.checked : true;
     if (chkFields.headerAnomalies && chkFields.headerAnomalies.indicators) {
@@ -1801,8 +1835,29 @@ function reportScanResult(res, doneKey) {
         folderScanResult.textContent = tr('toast_err', { error: (res && res.error) || tr('bg_not_reachable') });
         return false;
     }
+    if (res.cancelled) {
+        folderScanResult.textContent = tr('scan_cancelled', { processed: res.processed, total: res.total, spam: res.spamCount });
+        return true;
+    }
     folderScanResult.textContent = tr(doneKey, { processed: res.processed, spam: res.spamCount });
     return true;
+}
+
+if (togglePauseScanBtn) {
+    togglePauseScanBtn.addEventListener('click', async () => {
+        const res = await sendToBackground({ action: 'TOGGLE_PAUSE_SCAN' });
+        if (res && res.scanState) {
+            updateScanBanner(res.scanState);
+        }
+    });
+}
+if (cancelScanBtn) {
+    cancelScanBtn.addEventListener('click', async () => {
+        const res = await sendToBackground({ action: 'CANCEL_SCAN' });
+        if (res && res.scanState) {
+            updateScanBanner(res.scanState);
+        }
+    });
 }
 
 // Scans the folder selected in the dropdown
@@ -1817,24 +1872,6 @@ scanSelectedFolderBtn.addEventListener('click', async () => {
         folderName
     });
     if (reportScanResult(res, 'scan_done_folder')) {
-        await loadState(false);
-    }
-});
-
-// Scans the folder currently displayed in the active Thunderbird mail tab
-scanActiveFolderBtn.addEventListener('click', async () => {
-    folderScanResult.textContent = tr('scan_starting_active');
-    const res = await sendToBackground({ action: 'SCAN_ACTIVE_FOLDER' });
-    if (reportScanResult(res, 'scan_done_active')) {
-        await loadState(false);
-    }
-});
-
-// Scans the messages currently selected in the active Thunderbird mail tab
-scanSelectedMsgsBtn.addEventListener('click', async () => {
-    folderScanResult.textContent = tr('scan_starting_selected');
-    const res = await sendToBackground({ action: 'SCAN_SELECTED_MESSAGES' });
-    if (reportScanResult(res, 'scan_done_selected')) {
         await loadState(false);
     }
 });
@@ -1949,8 +1986,56 @@ if (messenger.storage && messenger.storage.onChanged) {
 }
 
 // ---------------------------------------------------------------------------
+// Sidebar navigation (Thunderbird-style left menu with URL hash routing)
+// ---------------------------------------------------------------------------
+const VALID_OPTIONS_VIEWS = ['settings', 'checks', 'lists', 'tools', 'diagnostics'];
+const SAVE_BAR_VIEWS = new Set(['settings', 'checks']);
+
+/**
+ * Activates the requested sidebar view panel, highlights its nav button,
+ * toggles the shared Save/Reset footer bar, and optionally updates the URL hash.
+ * @param {string} viewName Target view key ('settings' | 'checks' | 'lists' | 'tools' | 'diagnostics').
+ * @param {boolean} [updateHash=true] Whether to sync window.location.hash without scrolling.
+ */
+function switchOptionsView(viewName, updateHash = true) {
+    const target = VALID_OPTIONS_VIEWS.includes(viewName) ? viewName : 'settings';
+    document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.view === target);
+    });
+    document.querySelectorAll('.options-view[data-view]').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.dataset.view !== target);
+    });
+    const footerBar = document.getElementById('settingsFooterBar');
+    if (footerBar) {
+        footerBar.classList.toggle('hidden', !SAVE_BAR_VIEWS.has(target));
+    }
+    if (updateHash && window.location.hash !== `#${target}`) {
+        window.history.replaceState(null, '', `#${target}`);
+    }
+}
+
+/**
+ * Wires click and hashchange listeners for the left sidebar navigation
+ * and activates the initial view from the current URL hash.
+ */
+function initOptionsNavigation() {
+    document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            switchOptionsView(btn.dataset.view, true);
+        });
+    });
+    window.addEventListener('hashchange', () => {
+        const hashView = (window.location.hash || '').replace(/^#/, '');
+        switchOptionsView(hashView, false);
+    });
+    const initialView = (window.location.hash || '').replace(/^#/, '');
+    switchOptionsView(initialView, false);
+}
+
+// ---------------------------------------------------------------------------
 // Initial load: translate static texts, load state incl. form values, populate folder dropdown
 // ---------------------------------------------------------------------------
 applyI18nToDOM(currentSettingsState.language);
+initOptionsNavigation();
 loadState(true);
 loadFoldersDropdown();

@@ -21,10 +21,28 @@ All notable changes to **Spam Shield** are documented in this file.
   - Added a prominent **Privacy & External Network Lookups (Opt-In)** card at the top of `options.html` disclosing each service and all transmitted data fields in DE/EN.
   - Local checks (`Whitelist`, `Blacklist`, `Header Anomalies`, and header-based `Authentication-Results` checks) continue to operate offline with zero network calls.
   - Opens `options.html` automatically on fresh install (`runtime.onInstalled` with `reason === 'install'`) so new users can review and enable the opt-in lookups.
+- **Pause / Resume & Cancel for Manual Scans (`background.js`, `options.html`, `options.js`, `popup.html`, `popup.js`, `styles.css`, `i18n.js`):**
+  - Added Promise-based pause/resume and cancel controls (`TOGGLE_PAUSE_SCAN`, `CANCEL_SCAN`) to `scanMessageList()` with zero polling.
+  - Added **Pause / Resume** and **Cancel** buttons in the Options `#scanBanner` and **Pause / Resume** plus an icon-only **Cancel** (`⏹`) button in the toolbar popup.
+- **Configurable & Persistent DNS/RDAP Cache (`background.js`, `options.html`, `options.js`, `i18n.js`):**
+  - Added persistent caching in `storage.local` with debounced writes (2s), TTL expiry pruning, and max-entry eviction (`persist: true`, DNS TTL `60` min, RDAP TTL `1440` min, max `1000` entries per cache).
+  - Recomputes RDAP `ageDays` dynamically from cached `regDate` and exposes cache settings in Advanced Mode under `#settings`.
 
 ### Changed
+- **Thunderbird-Style Sidebar Navigation in Options (`options.html`, `options.js`, `styles.css`, `i18n.js`):**
+  - Replaced the single long options page with a sticky left sidebar (`#settings`, `#checks`, `#lists`, `#tools`, `#diagnostics`) featuring URL hash routing, full-width Live Diagnostics, responsive mobile/narrow-window collapse (`<= 820px`), and a shared sticky Save/Reset footer bar for `#settings` and `#checks`.
+  - Removed the shield emoji prefix from the Options header title (`opt_header_title`).
 - **Modularized Evaluation Logic (`checks.js`, `background.js`, `manifest.json`):**
   - Extracted `DomainValidator`, `HeaderAnomalyDetector`, and `SpamKitDetector` into `checks.js` (loaded before `background.js` in `manifest.json`) with small single-purpose methods and shared `runCheck` / `runSyncCheck` helpers, keeping `validateDomainDetailed`, `evaluateHeaderAnomalies`, and `evaluateSpamKitFingerprint` as backwards-compatible wrappers.
+- **Unified Translation Helper (`i18n.js`, `background.js`, `checks.js`, `options.js`):**
+  - Consolidated local `L()` / `tr()` wrappers into shared `setI18nLanguage()` and `tr()` functions in `i18n.js`.
+
+### Fixed
+- **In-Email Banner Quick-Action Tooltips (`background.js`):**
+  - Fixed mismatched tooltip keys (`btn_*_title` → `title_*`) so localized Whitelist/Blacklist button tooltips display properly.
+- **Manual Folder Scan in Options (`background.js`, `options.html`, `options.js`):**
+  - Fixed `GET_FOLDERS` → `GET_ALL_FOLDERS` mismatch in `KNOWN_RUNTIME_ACTIONS` and updated `getAllFoldersList()` to read `acc.rootFolder.subFolders` (Thunderbird 128+ MV3).
+  - Hardened `getActiveMailTab()` / `SCAN_SELECTED_MESSAGES` and removed the two tab-dependent scan buttons from Options (keeping folder dropdown scan + context menus).
 
 ## [1.8.1] - 2026-11-26
 

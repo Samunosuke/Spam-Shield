@@ -14,13 +14,130 @@ let g_RDAP_TLD_MAP = null;
 let g_RDAP_BOOTSTRAP_PROMISE = null;
 
 /**
- * Simple in-memory caches for DoH DNS and RDAP responses to avoid redundant network requests
+ * In-memory (optionally persisted to storage.local) caches for DoH DNS and RDAP responses
  */
 const g_DNS_CACHE = new Map();
-const g_DNS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
 const g_RDAP_CACHE = new Map();
-const g_RDAP_CACHE_TTL_MS = 60 * 60 * 1000; // 60 minutes
+const g_CACHE_STORAGE_KEYS = { dns: 'dnsCache', rdap: 'rdapCache' };
+let g_CACHE_PERSIST_TIMER = null;
+let g_CACHE_CONFIG = {
+    persist: true,
+    dnsTtlMs: 60 * 60 * 1000,       // 60 minutes
+    rdapTtlMs: 24 * 60 * 60 * 1000, // 24 hours
+    maxEntries: 1000
+};
+
+/**
+ * Synchronizes runtime cache settings (TTL, max entries, persistence) from the settings object.
+ * Clamps numeric values to safe bounds.
+ * @param {object|null|undefined} settings
+ */
+function syncCacheConfig(settings) {
+    const c = (settings && settings.cache) || {};
+    const dnsMin = Math.min(1440, Math.max(5, Number(c.dnsTtlMinutes) || 60));
+    const rdapMin = Math.min(10080, Math.max(15, Number(c.rdapTtlMinutes) || 1440));
+    const maxEntries = Math.min(5000, Math.max(100, Number(c.maxEntries) || 1000));
+    g_CACHE_CONFIG = {
+        persist: c.persist !== false,
+        dnsTtlMs: dnsMin * 60 * 1000,
+        rdapTtlMs: rdapMin * 60 * 1000,
+        maxEntries
+    };
+}
+
+/**
+ * Removes expired entries from a cache Map and evicts the oldest entries (insertion order)
+ * when the map exceeds maxEntries.
+ * @param {Map<string, { timestamp: number }>} map
+ * @param {number} ttlMs
+ * @param {number} maxEntries
+ */
+function pruneCacheMap(map, ttlMs, maxEntries) {
+    const now = Date.now();
+    for (const [k, entry] of map) {
+        if (!entry || (now - entry.timestamp) >= ttlMs) {
+            map.delete(k);
+        }
+    }
+    while (map.size > maxEntries) {
+        const oldestKey = map.keys().next().value;
+        map.delete(oldestKey);
+    }
+}
+
+/**
+ * Loads non-expired DNS and RDAP cache entries from storage.local into memory
+ * when persistent caching is enabled.
+ * @returns {Promise<void>}
+ */
+async function loadPersistentCache() {
+    if (!g_CACHE_CONFIG.persist || !messenger.storage || !messenger.storage.local) {
+        return;
+    }
+    try {
+        const data = await messenger.storage.local.get([g_CACHE_STORAGE_KEYS.dns, g_CACHE_STORAGE_KEYS.rdap]);
+        const now = Date.now();
+        const dnsEntries = Array.isArray(data[g_CACHE_STORAGE_KEYS.dns]) ? data[g_CACHE_STORAGE_KEYS.dns] : [];
+        for (const [k, v] of dnsEntries) {
+            if (v && (now - v.timestamp) < g_CACHE_CONFIG.dnsTtlMs) {
+                g_DNS_CACHE.set(k, v);
+            }
+        }
+        const rdapEntries = Array.isArray(data[g_CACHE_STORAGE_KEYS.rdap]) ? data[g_CACHE_STORAGE_KEYS.rdap] : [];
+        for (const [k, v] of rdapEntries) {
+            if (v && (now - v.timestamp) < g_CACHE_CONFIG.rdapTtlMs) {
+                g_RDAP_CACHE.set(k, v);
+            }
+        }
+        pruneCacheMap(g_DNS_CACHE, g_CACHE_CONFIG.dnsTtlMs, g_CACHE_CONFIG.maxEntries);
+        pruneCacheMap(g_RDAP_CACHE, g_CACHE_CONFIG.rdapTtlMs, g_CACHE_CONFIG.maxEntries);
+    } catch (err) {
+        console.warn('Could not load persistent DNS/RDAP cache:', err);
+    }
+}
+
+/**
+ * Prunes both caches and schedules a debounced write (2s) to storage.local
+ * so bulk folder scans only persist once per batch.
+ */
+function scheduleCachePersist() {
+    pruneCacheMap(g_DNS_CACHE, g_CACHE_CONFIG.dnsTtlMs, g_CACHE_CONFIG.maxEntries);
+    pruneCacheMap(g_RDAP_CACHE, g_CACHE_CONFIG.rdapTtlMs, g_CACHE_CONFIG.maxEntries);
+    if (!g_CACHE_CONFIG.persist || !messenger.storage || !messenger.storage.local) {
+        return;
+    }
+    if (g_CACHE_PERSIST_TIMER) {
+        return;
+    }
+    g_CACHE_PERSIST_TIMER = setTimeout(async () => {
+        g_CACHE_PERSIST_TIMER = null;
+        try {
+            await messenger.storage.local.set({
+                [g_CACHE_STORAGE_KEYS.dns]: Array.from(g_DNS_CACHE.entries()),
+                [g_CACHE_STORAGE_KEYS.rdap]: Array.from(g_RDAP_CACHE.entries())
+            });
+        } catch (err) {
+            console.warn('Could not persist DNS/RDAP cache:', err);
+        }
+    }, 2000);
+}
+
+/**
+ * Clears both in-memory DNS/RDAP caches, cancels any pending persist timer,
+ * and removes persisted cache entries from storage.local.
+ * @returns {Promise<void>}
+ */
+async function clearAllCaches() {
+    if (g_CACHE_PERSIST_TIMER) {
+        clearTimeout(g_CACHE_PERSIST_TIMER);
+        g_CACHE_PERSIST_TIMER = null;
+    }
+    g_DNS_CACHE.clear();
+    g_RDAP_CACHE.clear();
+    if (messenger.storage && messenger.storage.local) {
+        await messenger.storage.local.remove([g_CACHE_STORAGE_KEYS.dns, g_CACHE_STORAGE_KEYS.rdap]).catch(() => {});
+    }
+}
 
 /**
  * Folder types that should be ignored when monitoring all folders automatically
@@ -104,6 +221,12 @@ const DEFAULT_SETTINGS = {
     autoCheckOnDisplay: false,
     tagEvaluatedMessages: false,
     moveWhitelistedToInbox: true,
+    cache: {
+        persist: true,
+        dnsTtlMinutes: 60,
+        rdapTtlMinutes: 1440,
+        maxEntries: 1000
+    },
     whitelist: [],
     blacklist: [],
     checks: {
@@ -182,6 +305,8 @@ const DEFAULT_SETTINGS = {
  */
 let g_SCAN_STATE = {
     running: false,
+    paused: false,
+    cancelled: false,
     sourceName: '',
     processed: 0,
     total: 0,
@@ -189,22 +314,40 @@ let g_SCAN_STATE = {
     startedAt: null
 };
 
-/**
- * Currently configured UI language preference ('auto' | 'de' | 'en'), kept in sync with storage.
- */
-let g_LANG = 'auto';
-let g_ENABLE_DOH = false;
-let g_ENABLE_RDAP = false;
+let g_SCAN_CONTROL = {
+    paused: false,
+    cancelled: false,
+    resumeResolver: null
+};
 
 /**
- * Translates a key from i18n.js using the currently configured UI language.
- * @param {string} key
- * @param {Record<string, string|number>} [params]
- * @returns {string}
+ * Resets manual scan pause/cancel flags and releases any pending pause waiter.
  */
-function L(key, params = {}) {
-    return t(key, params, g_LANG);
+function resetScanControl() {
+    if (g_SCAN_CONTROL.resumeResolver) {
+        const resolve = g_SCAN_CONTROL.resumeResolver;
+        g_SCAN_CONTROL.resumeResolver = null;
+        resolve();
+    }
+    g_SCAN_CONTROL.paused = false;
+    g_SCAN_CONTROL.cancelled = false;
 }
+
+/**
+ * Suspends execution of a manual scan loop until resumed or cancelled (zero polling).
+ * @returns {Promise<void>}
+ */
+function waitWhileScanPaused() {
+    if (!g_SCAN_CONTROL.paused || g_SCAN_CONTROL.cancelled) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        g_SCAN_CONTROL.resumeResolver = resolve;
+    });
+}
+
+let g_ENABLE_DOH = false;
+let g_ENABLE_RDAP = false;
 
 // Initialize context menus on startup/install
 initExtension();
@@ -223,6 +366,7 @@ async function initExtension() {
         if (messenger.storage && messenger.storage.local) {
             await messenger.storage.local.set({ settings: stored });
         }
+        await loadPersistentCache();
     } catch (err) {
         console.warn('Could not initialize settings in storage:', err);
     }
@@ -241,9 +385,11 @@ if (messenger.storage && messenger.storage.onChanged) {
         const nextLang = changes.settings.newValue.language || 'auto';
         g_ENABLE_DOH = changes.settings.newValue.enableDoHLookups === true;
         g_ENABLE_RDAP = changes.settings.newValue.enableRdapLookups === true;
-        if (nextLang !== g_LANG) {
-            g_LANG = nextLang;
+        syncCacheConfig(changes.settings.newValue);
+        if (nextLang !== g_I18N_LANG) {
+            setI18nLanguage(nextLang);
             g_RDAP_CACHE.clear();
+            scheduleCachePersist();
             setupContextMenus();
             updateActionTitle();
         }
@@ -257,7 +403,7 @@ if (messenger.storage && messenger.storage.onChanged) {
 function updateActionTitle() {
     if (messenger.action) {
         if (typeof messenger.action.setTitle === 'function') {
-            messenger.action.setTitle({ title: L('action_tooltip') }).catch(err => {
+            messenger.action.setTitle({ title: tr('action_tooltip') }).catch(err => {
                 console.warn('Could not set action title:', err);
             });
         }
@@ -400,7 +546,7 @@ async function applyEvaluationTag(messageId, evalData, settings) {
         const existingTags = await messenger.messages.tags.list();
         const foundTag = Array.isArray(existingTags) ? existingTags.find(t => t.key === tagSpec.key) : null;
         if (!foundTag && typeof messenger.messages.tags.create === 'function') {
-            await messenger.messages.tags.create(tagSpec.key, L(tagSpec.i18nKey), tagSpec.color);
+            await messenger.messages.tags.create(tagSpec.key, tr(tagSpec.i18nKey), tagSpec.color);
         }
 
         const msg = await messenger.messages.get(messageId);
@@ -432,16 +578,16 @@ async function updateMessageDisplayBadge(tabId, evalData) {
 
         let badgeText = 'OK';
         let badgeColor = STATUS_COLORS.ok;
-        let titleText = `Spam Shield: ${L('badge_ok')} (${evalData.score})`;
+        let titleText = `Spam Shield: ${tr('badge_ok')} (${evalData.score})`;
 
         if (evalData.whitelisted) {
             badgeText = 'WL';
             badgeColor = STATUS_COLORS.wl;
-            titleText = `Spam Shield: ${L('pill_whitelist')} (0)`;
+            titleText = `Spam Shield: ${tr('pill_whitelist')} (0)`;
         } else if (evalData.isSpam) {
             badgeText = evalData.blacklisted ? 'BL' : String(evalData.score).slice(0, 4);
             badgeColor = evalData.actionTaken === 'dry-run' ? STATUS_COLORS.dryrun : STATUS_COLORS.spam;
-            const modeTag = evalData.actionTaken === 'dry-run' ? L('badge_dryrun') : L('badge_spam');
+            const modeTag = evalData.actionTaken === 'dry-run' ? tr('badge_dryrun') : tr('badge_spam');
             titleText = `Spam Shield: ${modeTag} (${evalData.score})`;
         } else if (evalData.score < 0) {
             badgeText = String(evalData.score).slice(0, 4);
@@ -505,39 +651,39 @@ async function buildBannerPayload(message, settings, evaluation) {
         emailInfo: { senderEmail: senderEmail || '', domain: domain || '' },
         evaluation: evaluation || null,
         strings: {
-            unchecked: L('banner_unchecked'),
-            checking: L('banner_checking'),
-            checkNow: L('banner_check_now'),
-            checkNowTitle: L('banner_check_now_title'),
-            recheckTitle: L('banner_recheck_title'),
-            badgeOk: L('badge_ok'),
-            badgeSpam: L('badge_spam'),
-            badgeDryrun: L('badge_dryrun'),
-            badgeWl: L('pill_whitelist'),
-            pillWhitelist: L('pill_whitelist'),
-            pillBlacklist: L('pill_blacklist'),
-            btnWlMail: L('btn_wl_mail'),
-            btnWlDom: L('btn_wl_dom'),
-            btnBlMail: L('btn_bl_mail'),
-            btnBlDom: L('btn_bl_dom'),
-            btnWlMailTitle: L('btn_wl_mail_title', { email: '{email}' }),
-            btnWlDomTitle: L('btn_wl_dom_title', { pattern: '{pattern}' }),
-            btnBlMailTitle: L('btn_bl_mail_title', { email: '{email}' }),
-            btnBlDomTitle: L('btn_bl_dom_title', { pattern: '{pattern}' })
+            unchecked: tr('banner_unchecked'),
+            checking: tr('banner_checking'),
+            checkNow: tr('banner_check_now'),
+            checkNowTitle: tr('banner_check_now_title'),
+            recheckTitle: tr('banner_recheck_title'),
+            badgeOk: tr('badge_ok'),
+            badgeSpam: tr('badge_spam'),
+            badgeDryrun: tr('badge_dryrun'),
+            badgeWl: tr('pill_whitelist'),
+            pillWhitelist: tr('pill_whitelist'),
+            pillBlacklist: tr('pill_blacklist'),
+            btnWlMail: tr('btn_wl_mail'),
+            btnWlDom: tr('btn_wl_dom'),
+            btnBlMail: tr('btn_bl_mail'),
+            btnBlDom: tr('btn_bl_dom'),
+            btnWlMailTitle: tr('title_wl_mail', { pattern: '{email}' }),
+            btnWlDomTitle: tr('title_wl_dom', { pattern: '{pattern}' }),
+            btnBlMailTitle: tr('title_bl_mail', { pattern: '{email}' }),
+            btnBlDomTitle: tr('title_bl_dom', { pattern: '{pattern}' })
         },
         pillDefs: [
-            ['domainExists', L('pill_domainExists_short')],
-            ['dnssec', L('pill_dnssec')],
-            ['mx', L('pill_mx')],
-            ['spf', L('pill_spf')],
-            ['dkim', L('pill_dkim')],
-            ['dmarc', L('pill_dmarc')],
-            ['domainAge', L('pill_domainAge')],
-            ['dnsbl', L('pill_dnsbl')],
-            ['spfIpMatch', L('pill_spfIpMatch')],
-            ['spamKitFingerprint', L('pill_spamKitFingerprint')],
-            ['headerAnomalies', L('pill_headerAnomalies')],
-            ['websiteDns', L('pill_websiteDns')]
+            ['domainExists', tr('pill_domainExists_short')],
+            ['dnssec', tr('pill_dnssec')],
+            ['mx', tr('pill_mx')],
+            ['spf', tr('pill_spf')],
+            ['dkim', tr('pill_dkim')],
+            ['dmarc', tr('pill_dmarc')],
+            ['domainAge', tr('pill_domainAge')],
+            ['dnsbl', tr('pill_dnsbl')],
+            ['spfIpMatch', tr('pill_spfIpMatch')],
+            ['spamKitFingerprint', tr('pill_spamKitFingerprint')],
+            ['headerAnomalies', tr('pill_headerAnomalies')],
+            ['websiteDns', tr('pill_websiteDns')]
         ]
     };
 }
@@ -681,7 +827,7 @@ function setupContextMenus() {
     messenger.menus.removeAll().then(() => {
         messenger.menus.create({
             id: 'suke-validate-folder',
-            title: L('menu_validate_folder'),
+            title: tr('menu_validate_folder'),
             contexts: ['folder_pane']
         });
 
@@ -697,11 +843,11 @@ function setupContextMenus() {
         const blIcons = { 16: 'icons/bl-16.png', 32: 'icons/bl-32.png' };
 
         const messageMenuItems = [
-            { id: 'suke-validate-messages', title: L('menu_validate_messages'), icons: scanIcons },
-            { id: 'suke-whitelist-email', title: L('menu_whitelist_email'), icons: wlIcons },
-            { id: 'suke-whitelist-domain', title: L('menu_whitelist_domain'), icons: wlIcons },
-            { id: 'suke-blacklist-email', title: L('menu_blacklist_email'), icons: blIcons },
-            { id: 'suke-blacklist-domain', title: L('menu_blacklist_domain'), icons: blIcons }
+            { id: 'suke-validate-messages', title: tr('menu_validate_messages'), icons: scanIcons },
+            { id: 'suke-whitelist-email', title: tr('menu_whitelist_email'), icons: wlIcons },
+            { id: 'suke-whitelist-domain', title: tr('menu_whitelist_domain'), icons: wlIcons },
+            { id: 'suke-blacklist-email', title: tr('menu_blacklist_email'), icons: blIcons },
+            { id: 'suke-blacklist-domain', title: tr('menu_blacklist_domain'), icons: blIcons }
         ];
 
         for (const item of messageMenuItems) {
@@ -910,10 +1056,12 @@ async function getSettings() {
         }
         const whitelist = Array.isArray(saved.whitelist) ? saved.whitelist : [];
         const blacklist = Array.isArray(saved.blacklist) ? saved.blacklist : [];
-        const merged = Object.assign({}, cloneDefaults(), saved, { checks: mergedChecks, whitelist, blacklist });
-        g_LANG = merged.language || 'auto';
+        const mergedCache = Object.assign({}, DEFAULT_SETTINGS.cache, saved.cache || {});
+        const merged = Object.assign({}, cloneDefaults(), saved, { checks: mergedChecks, cache: mergedCache, whitelist, blacklist });
+        setI18nLanguage(merged.language || 'auto');
         g_ENABLE_DOH = merged.enableDoHLookups === true;
         g_ENABLE_RDAP = merged.enableRdapLookups === true;
+        syncCacheConfig(merged);
         return merged;
     } catch (err) {
         console.warn('Failed to load settings from storage, using defaults:', err);
@@ -1022,7 +1170,7 @@ function resolveFolderName(folder, message) {
     if (folder && typeof folder === 'object' && folder.path) {
         return folder.path;
     }
-    return L('folder_default');
+    return tr('folder_default');
 }
 
 /**
@@ -1051,15 +1199,15 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
                 messageId: message.id,
                 author: senderAddress,
                 senderEmail: senderEmail || '',
-                domain: L('unknown_domain'),
-                subject: message.subject || L('no_subject'),
+                domain: tr('unknown_domain'),
+                subject: message.subject || tr('no_subject'),
                 folderName,
                 source,
                 score: 0,
                 threshold: settings.spamThreshold,
                 isSpam: false,
                 actionTaken: 'error',
-                actionLabel: L('act_no_domain'),
+                actionLabel: tr('act_no_domain'),
                 checks: {}
             }, settings.maxLogEntries);
             return { isSpam: false, score: 0 };
@@ -1089,20 +1237,20 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
         console.log(`Validation score for ${domain} (messageID: ${message.id}): ${score} (threshold: ${settings.spamThreshold})`);
 
         let actionTaken = 'passed';
-        let actionLabel = result.whitelisted ? L('act_whitelist', { rule: result.matchedRule }) : L('badge_ok');
+        let actionLabel = result.whitelisted ? tr('act_whitelist', { rule: result.matchedRule }) : tr('badge_ok');
 
         if (isSpam) {
             if (settings.dryRun) {
                 console.log(`[DRY-RUN SPAM] Would mark message from ${message.author} (score: ${score}) as Junk.`);
                 actionTaken = 'dry-run';
                 actionLabel = result.blacklisted
-                    ? L('act_blacklist_dryrun', { rule: result.matchedRule })
-                    : L('act_spam_dryrun');
+                    ? tr('act_blacklist_dryrun', { rule: result.matchedRule })
+                    : tr('act_spam_dryrun');
             } else {
                 actionTaken = 'moved';
                 actionLabel = result.blacklisted
-                    ? L('act_blacklist_moved', { rule: result.matchedRule })
-                    : L('act_spam_moved');
+                    ? tr('act_blacklist_moved', { rule: result.matchedRule })
+                    : tr('act_spam_moved');
             }
         }
 
@@ -1136,7 +1284,7 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
             author: senderAddress,
             senderEmail: senderEmail || '',
             domain,
-            subject: message.subject || L('no_subject'),
+            subject: message.subject || tr('no_subject'),
             folderName,
             source,
             score,
@@ -1156,14 +1304,14 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
             messageId: message.id,
             author: message.author || '',
             domain: '-',
-            subject: message.subject || L('no_subject'),
+            subject: message.subject || tr('no_subject'),
             folderName,
             source,
             score: 0,
             threshold: settings.spamThreshold,
             isSpam: false,
             actionTaken: 'error',
-            actionLabel: L('act_error_prefix', { error: error.message || error }),
+            actionLabel: tr('act_error_prefix', { error: error.message || error }),
             checks: {}
         }, settings.maxLogEntries);
         return { isSpam: false, score: 0 };
@@ -1219,9 +1367,12 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
     const firstMsgFolder = allMessages.length > 0 ? allMessages[0].folder : null;
     const effectiveFolder = (folder && folder.name) ? folder : (firstMsgFolder || folder);
 
+    resetScanControl();
     g_SCAN_STATE = {
         running: true,
-        sourceName: effectiveFolder && effectiveFolder.name ? effectiveFolder.name : L('selection_default'),
+        paused: false,
+        cancelled: false,
+        sourceName: effectiveFolder && effectiveFolder.name ? effectiveFolder.name : tr('selection_default'),
         processed: 0,
         total: allMessages.length,
         spamCount: 0,
@@ -1231,6 +1382,16 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
 
     try {
         for (const message of allMessages) {
+            if (g_SCAN_CONTROL.cancelled) {
+                break;
+            }
+            if (g_SCAN_CONTROL.paused) {
+                await waitWhileScanPaused();
+                if (g_SCAN_CONTROL.cancelled) {
+                    break;
+                }
+            }
+
             try {
                 // Per-message safety timeout: max 15 seconds per email so one bad query never blocks the scan
                 const res = await Promise.race([
@@ -1247,11 +1408,19 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
                 notifyUI({ type: 'SCAN_PROGRESS', scanState: g_SCAN_STATE });
             }
 
+            if (g_SCAN_CONTROL.cancelled) {
+                break;
+            }
+
             // Yield 50ms between messages so the event loop stays responsive and DoH/RDAP servers are not hammered
             await new Promise(r => setTimeout(r, 50));
         }
     } finally {
+        const wasCancelled = g_SCAN_CONTROL.cancelled;
+        resetScanControl();
         g_SCAN_STATE.running = false;
+        g_SCAN_STATE.paused = false;
+        g_SCAN_STATE.cancelled = wasCancelled;
         notifyUI({ type: 'SCAN_COMPLETE', scanState: g_SCAN_STATE });
         broadcastBannerRefresh().catch(() => {});
     }
@@ -1259,7 +1428,8 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
     return {
         processed: g_SCAN_STATE.processed,
         spamCount: g_SCAN_STATE.spamCount,
-        total: g_SCAN_STATE.total
+        total: g_SCAN_STATE.total,
+        cancelled: g_SCAN_STATE.cancelled
     };
 }
 
@@ -1611,16 +1781,25 @@ async function getRdapTldMap() {
  */
 async function getDomainAgeRDAP(domain) {
     if (!g_ENABLE_RDAP) {
-        return { available: false, reason: L('info_rdap_optin_off') };
+        return { available: false, reason: tr('info_rdap_optin_off') };
     }
     const rootDomain = getRegistrableDomain(domain);
     if (!rootDomain || !rootDomain.includes('.')) {
-        return { available: false, reason: L('info_rdap_invalid_domain') };
+        return { available: false, reason: tr('info_rdap_invalid_domain') };
     }
 
     const now = Date.now();
     const cached = g_RDAP_CACHE.get(rootDomain);
-    if (cached && (now - cached.timestamp) < g_RDAP_CACHE_TTL_MS) {
+    if (cached && (now - cached.timestamp) < g_CACHE_CONFIG.rdapTtlMs) {
+        if (cached.result && cached.result.available && cached.result.regDate) {
+            const regTime = new Date(cached.result.regDate).getTime();
+            if (!Number.isNaN(regTime)) {
+                return {
+                    ...cached.result,
+                    ageDays: Math.max(0, Math.floor((now - regTime) / (1000 * 60 * 60 * 24)))
+                };
+            }
+        }
         return cached.result;
     }
 
@@ -1629,8 +1808,9 @@ async function getDomainAgeRDAP(domain) {
     const rdapBaseUrl = tldMap.get(tld);
 
     if (!rdapBaseUrl || !rdapBaseUrl.startsWith('https://')) {
-        const result = { available: false, reason: L('info_rdap_no_tld', { tld }) };
+        const result = { available: false, reason: tr('info_rdap_no_tld', { tld }) };
         g_RDAP_CACHE.set(rootDomain, { timestamp: now, result });
+        scheduleCachePersist();
         return result;
     }
 
@@ -1647,6 +1827,7 @@ async function getDomainAgeRDAP(domain) {
         if (!response.ok) {
             const result = { available: false, reason: `HTTP ${response.status}` };
             g_RDAP_CACHE.set(rootDomain, { timestamp: now, result });
+            scheduleCachePersist();
             return result;
         }
 
@@ -1654,14 +1835,15 @@ async function getDomainAgeRDAP(domain) {
         const events = Array.isArray(data.events) ? data.events : [];
         const regEvent = events.find(e => e && (e.eventAction === 'registration' || e.eventAction === 'registered'));
         if (!regEvent || !regEvent.eventDate) {
-            const result = { available: false, reason: L('info_rdap_no_regdate') };
+            const result = { available: false, reason: tr('info_rdap_no_regdate') };
             g_RDAP_CACHE.set(rootDomain, { timestamp: now, result });
+            scheduleCachePersist();
             return result;
         }
 
         const regTime = new Date(regEvent.eventDate).getTime();
         if (Number.isNaN(regTime)) {
-            return { available: false, reason: L('info_rdap_invalid_date') };
+            return { available: false, reason: tr('info_rdap_invalid_date') };
         }
 
         const ageDays = Math.max(0, Math.floor((now - regTime) / (1000 * 60 * 60 * 24)));
@@ -1671,11 +1853,13 @@ async function getDomainAgeRDAP(domain) {
             regDate: regEvent.eventDate
         };
         g_RDAP_CACHE.set(rootDomain, { timestamp: now, result });
+        scheduleCachePersist();
         return result;
     } catch (err) {
         clearTimeout(timeoutId);
-        const result = { available: false, reason: err.name === 'AbortError' ? 'Timeout' : L('info_rdap_unreachable') };
+        const result = { available: false, reason: err.name === 'AbortError' ? 'Timeout' : tr('info_rdap_unreachable') };
         g_RDAP_CACHE.set(rootDomain, { timestamp: now, result });
+        scheduleCachePersist();
         return result;
     }
 }
@@ -1688,29 +1872,29 @@ async function getDomainAgeRDAP(domain) {
  */
 function describeDNSBLReturnCode(label, code) {
     if (label.includes('0spam')) {
-        if (code === '127.0.0.1') return L('dnsbl_desc_spamtrap');
-        if (code === '127.0.0.2') return L('dnsbl_desc_spam');
-        if (code === '127.0.0.3') return L('dnsbl_desc_nonrfc');
-        if (code === '127.0.0.4') return L('dnsbl_desc_repeat');
-        if (code === '127.0.0.5') return L('dnsbl_desc_relay');
-        if (code === '127.0.0.6') return L('dnsbl_desc_phish');
+        if (code === '127.0.0.1') return tr('dnsbl_desc_spamtrap');
+        if (code === '127.0.0.2') return tr('dnsbl_desc_spam');
+        if (code === '127.0.0.3') return tr('dnsbl_desc_nonrfc');
+        if (code === '127.0.0.4') return tr('dnsbl_desc_repeat');
+        if (code === '127.0.0.5') return tr('dnsbl_desc_relay');
+        if (code === '127.0.0.6') return tr('dnsbl_desc_phish');
     }
     if (label.includes('Spamhaus')) {
-        if (code === '127.0.1.4') return L('dnsbl_desc_phish');
-        if (code === '127.0.1.5') return L('dnsbl_desc_malware');
-        if (code === '127.0.1.6') return L('dnsbl_desc_botnet');
-        if (code.startsWith('127.0.1.')) return L('dnsbl_desc_spam');
+        if (code === '127.0.1.4') return tr('dnsbl_desc_phish');
+        if (code === '127.0.1.5') return tr('dnsbl_desc_malware');
+        if (code === '127.0.1.6') return tr('dnsbl_desc_botnet');
+        if (code.startsWith('127.0.1.')) return tr('dnsbl_desc_spam');
     }
     if (label.includes('DroneBL')) {
-        return L('dnsbl_desc_botnet');
+        return tr('dnsbl_desc_botnet');
     }
     if (label.includes('NiX Spam')) {
-        return L('dnsbl_desc_spam');
+        return tr('dnsbl_desc_spam');
     }
     if (code === '127.0.0.2') {
-        return L('dnsbl_desc_spam');
+        return tr('dnsbl_desc_spam');
     }
-    return L('dnsbl_desc_listed');
+    return tr('dnsbl_desc_listed');
 }
 
 /**
@@ -1839,7 +2023,7 @@ function evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps = [])
     if (!headers || typeof headers !== 'object') {
         return {
             passed: true,
-            info: L('info_spf_manual_test')
+            info: tr('info_spf_manual_test')
         };
     }
 
@@ -1849,13 +2033,13 @@ function evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps = [])
         if (/\bspf\s*=\s*(fail|softfail|permerror)\b/i.test(authResults) || /^fail\b/i.test(authResults.trim())) {
             return {
                 passed: false,
-                info: L('info_spf_header_fail')
+                info: tr('info_spf_header_fail')
             };
         }
         if (/\bspf\s*=\s*pass\b/i.test(authResults) || /^pass\b/i.test(authResults.trim())) {
             return {
                 passed: true,
-                info: L('info_spf_header_pass')
+                info: tr('info_spf_header_pass')
             };
         }
     }
@@ -1865,7 +2049,7 @@ function evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps = [])
     if (!senderIp || !spfRecord) {
         return {
             passed: true,
-            info: senderIp ? L('info_spf_sender_ip', { ip: senderIp }) : L('info_spf_no_sender_ip')
+            info: senderIp ? tr('info_spf_sender_ip', { ip: senderIp }) : tr('info_spf_no_sender_ip')
         };
     }
 
@@ -1884,14 +2068,14 @@ function evaluateSenderSPFFromHeadersAndDNS(headers, spfRecord, aRecordIps = [])
         if (allowedIps.size > 0 && !allowedIps.has(senderIp)) {
             return {
                 passed: false,
-                info: L('info_spf_ip_mismatch', { ip: senderIp, allowed: Array.from(allowedIps).join(', ') })
+                info: tr('info_spf_ip_mismatch', { ip: senderIp, allowed: Array.from(allowedIps).join(', ') })
             };
         }
     }
 
     return {
         passed: true,
-        info: L('info_spf_ip_plausible', { ip: senderIp })
+        info: tr('info_spf_ip_plausible', { ip: senderIp })
     };
 }
 
@@ -1932,25 +2116,25 @@ function evaluateHeaderAnomalies(headers, domain, cfg) {
  */
 async function evaluateWebsiteDns(domain, hasARecord, hasAAAARecord) {
     if (hasARecord || hasAAAARecord) {
-        return { passed: true, info: L('info_webdns_apex_ok') };
+        return { passed: true, info: tr('info_webdns_apex_ok') };
     }
     const cleanDom = (domain || '').toLowerCase().trim();
     if (!cleanDom || cleanDom.startsWith('www.')) {
-        return { passed: false, info: L('info_webdns_missing') };
+        return { passed: false, info: tr('info_webdns_missing') };
     }
 
     const wwwDom = `www.${cleanDom}`;
     const wwwA = await getDNSEntry(wwwDom, 'A', true);
     if (wwwA && wwwA.Status === 0 && Array.isArray(wwwA.Answer) && wwwA.Answer.length > 0) {
-        return { passed: true, info: L('info_webdns_www_ok') };
+        return { passed: true, info: tr('info_webdns_www_ok') };
     }
 
     const wwwAAAA = await getDNSEntry(wwwDom, 'AAAA', true);
     if (wwwAAAA && wwwAAAA.Status === 0 && Array.isArray(wwwAAAA.Answer) && wwwAAAA.Answer.length > 0) {
-        return { passed: true, info: L('info_webdns_www_ok') };
+        return { passed: true, info: tr('info_webdns_www_ok') };
     }
 
-    return { passed: false, info: L('info_webdns_missing') };
+    return { passed: false, info: tr('info_webdns_missing') };
 }
 
 /**
@@ -2097,7 +2281,7 @@ async function getDNSEntry(domain, type, returnRawStatus = false) {
     const cached = g_DNS_CACHE.get(cacheKey);
 
     let data = null;
-    if (cached && (now - cached.timestamp) < g_DNS_CACHE_TTL_MS) {
+    if (cached && (now - cached.timestamp) < g_CACHE_CONFIG.dnsTtlMs) {
         data = cached.data;
     } else {
         const url = `${g_DOH_SERVICE_URL}?name=${encodeURIComponent(domain)}&type=${encodeURIComponent(type)}`;
@@ -2114,6 +2298,7 @@ async function getDNSEntry(domain, type, returnRawStatus = false) {
             }
             data = await response.json();
             g_DNS_CACHE.set(cacheKey, { timestamp: now, data });
+            scheduleCachePersist();
         } catch (error) {
             clearTimeout(timeoutId);
             console.error('DNS query failed:', error);
@@ -2197,7 +2382,10 @@ async function getAllFoldersList() {
     }
 
     for (const acc of accounts) {
-        walkFolders(acc.folders, acc.name);
+        const topFolders = (acc.rootFolder && Array.isArray(acc.rootFolder.subFolders))
+            ? acc.rootFolder.subFolders
+            : acc.folders;
+        walkFolders(topFolders, acc.name);
     }
     return result;
 }
@@ -2207,13 +2395,15 @@ const KNOWN_RUNTIME_ACTIONS = new Set([
     'EVALUATE_DISPLAYED_MESSAGE',
     'HEADER_RULE_ACTION',
     'GET_STATE',
-    'GET_FOLDERS',
+    'GET_ALL_FOLDERS',
     'SAVE_SETTINGS',
     'CLEAR_LOG',
     'CLEAR_DNS_CACHE',
     'SCAN_ACTIVE_FOLDER',
     'SCAN_SELECTED_MESSAGES',
     'SCAN_FOLDER_BY_ID',
+    'TOGGLE_PAUSE_SCAN',
+    'CANCEL_SCAN',
     'TEST_DOMAIN',
     'MODIFY_LIST',
     'CLEAR_LIST',
@@ -2228,10 +2418,12 @@ const KNOWN_RUNTIME_ACTIONS = new Set([
 async function getActiveMailTab() {
     if (!messenger.mailTabs) return null;
     let tabs = await messenger.mailTabs.query({ active: true, currentWindow: true });
-    if (!tabs || tabs.length === 0) {
+    let mailTab = tabs && tabs.find(t => t && t.displayedFolder);
+    if (!mailTab) {
         tabs = await messenger.mailTabs.query({ active: true });
+        mailTab = tabs && tabs.find(t => t && t.displayedFolder);
     }
-    return tabs && tabs.length > 0 ? tabs[0] : null;
+    return mailTab || null;
 }
 
 /**
@@ -2260,13 +2452,13 @@ async function handleRuntimeAction(request, sender) {
 
                 case 'EVALUATE_DISPLAYED_MESSAGE': {
                     if (!sender || !sender.tab || !messenger.messageDisplay) {
-                        return { error: L('err_mailtabs_unavail') };
+                        return { error: tr('err_mailtabs_unavail') };
                     }
                     const settings = await getSettings();
                     const list = await messenger.messageDisplay.getDisplayedMessages(sender.tab.id);
                     const msg = list && Array.isArray(list.messages) && list.messages[0];
                     if (!msg) {
-                        return { error: L('err_no_selected_msgs') };
+                        return { error: tr('err_no_selected_msgs') };
                     }
                     const evalRecord = await evaluateDisplayedMessageOnce(msg, settings, 'message-view');
                     await updateMessageDisplayBadge(sender.tab.id, evalRecord);
@@ -2277,7 +2469,7 @@ async function handleRuntimeAction(request, sender) {
                     const listType = request.listType === 'whitelist' ? 'whitelist' : 'blacklist';
                     const pattern = String(request.pattern || '').trim().toLowerCase();
                     if (!pattern) {
-                        return { error: L('err_invalid_list_pattern') };
+                        return { error: tr('err_invalid_list_pattern') };
                     }
                     const updatedSettings = await addPatternsToList(listType, [pattern]);
                     if (sender && sender.tab && messenger.messageDisplay) {
@@ -2331,8 +2523,7 @@ async function handleRuntimeAction(request, sender) {
                 }
 
                 case 'CLEAR_DNS_CACHE': {
-                    g_DNS_CACHE.clear();
-                    g_RDAP_CACHE.clear();
+                    await clearAllCaches();
                     return { success: true, cacheSize: 0 };
                 }
 
@@ -2343,36 +2534,69 @@ async function handleRuntimeAction(request, sender) {
 
                 case 'SCAN_ACTIVE_FOLDER': {
                     if (!messenger.mailTabs) {
-                        return { error: L('err_mailtabs_unavail') };
+                        return { error: tr('err_mailtabs_unavail') };
                     }
                     const activeTab = await getActiveMailTab();
                     if (!activeTab || !activeTab.displayedFolder) {
-                        return { error: L('err_no_active_folder') };
+                        return { error: tr('err_no_active_folder') };
                     }
                     return await scanFolder(activeTab.displayedFolder, 'folder-scan');
                 }
 
                 case 'SCAN_SELECTED_MESSAGES': {
                     if (!messenger.mailTabs) {
-                        return { error: L('err_mailtabs_unavail') };
+                        return { error: tr('err_mailtabs_unavail') };
                     }
                     const activeTab = await getActiveMailTab();
-                    const msgList = activeTab
-                        ? await messenger.mailTabs.getSelectedMessages(activeTab.id)
-                        : await messenger.mailTabs.getSelectedMessages();
-                    if (!msgList || !msgList.messages || msgList.messages.length === 0) {
-                        return { error: L('err_no_selected_msgs') };
+                    if (!activeTab) {
+                        return { error: tr('err_no_active_folder') };
                     }
-                    return await scanMessageList(msgList, activeTab ? activeTab.displayedFolder : null, 'selected-messages');
+                    const msgList = await messenger.mailTabs.getSelectedMessages(activeTab.id);
+                    if (!msgList || !msgList.messages || msgList.messages.length === 0) {
+                        return { error: tr('err_no_selected_msgs') };
+                    }
+                    return await scanMessageList(msgList, activeTab.displayedFolder, 'selected-messages');
                 }
 
                 case 'SCAN_FOLDER_BY_ID': {
                     if (!request.folderId) {
-                        return { error: L('err_no_folder_id') };
+                        return { error: tr('err_no_folder_id') };
                     }
                     const allFolders = await getAllFoldersList();
                     const found = allFolders.find(f => f.id === request.folderId) || { id: request.folderId, name: request.folderName || request.folderId };
                     return await scanFolder(found, 'folder-scan');
+                }
+
+                case 'TOGGLE_PAUSE_SCAN': {
+                    if (!g_SCAN_STATE.running) {
+                        return { scanState: g_SCAN_STATE };
+                    }
+                    g_SCAN_CONTROL.paused = !g_SCAN_CONTROL.paused;
+                    g_SCAN_STATE.paused = g_SCAN_CONTROL.paused;
+                    if (!g_SCAN_CONTROL.paused && g_SCAN_CONTROL.resumeResolver) {
+                        const resolve = g_SCAN_CONTROL.resumeResolver;
+                        g_SCAN_CONTROL.resumeResolver = null;
+                        resolve();
+                    }
+                    notifyUI({ type: 'SCAN_PROGRESS', scanState: g_SCAN_STATE });
+                    return { scanState: g_SCAN_STATE };
+                }
+
+                case 'CANCEL_SCAN': {
+                    if (!g_SCAN_STATE.running) {
+                        return { scanState: g_SCAN_STATE };
+                    }
+                    g_SCAN_CONTROL.cancelled = true;
+                    g_SCAN_STATE.cancelled = true;
+                    g_SCAN_CONTROL.paused = false;
+                    g_SCAN_STATE.paused = false;
+                    if (g_SCAN_CONTROL.resumeResolver) {
+                        const resolve = g_SCAN_CONTROL.resumeResolver;
+                        g_SCAN_CONTROL.resumeResolver = null;
+                        resolve();
+                    }
+                    notifyUI({ type: 'SCAN_PROGRESS', scanState: g_SCAN_STATE });
+                    return { scanState: g_SCAN_STATE };
                 }
 
                 case 'TEST_DOMAIN': {
@@ -2380,7 +2604,7 @@ async function handleRuntimeAction(request, sender) {
                     const senderEmail = rawInput.includes('@') ? await extractEmailFromAuthor(rawInput) : null;
                     const domain = rawInput.includes('@') ? await extractDomainFromAuthor(rawInput) : rawInput.toLowerCase();
                     if (!domain) {
-                        return { error: L('err_invalid_domain_input') };
+                        return { error: tr('err_invalid_domain_input') };
                     }
                     const dkimHeaders = request.dkimHeader ? [request.dkimHeader] : null;
                     const result = await validateDomainDetailed(domain, dkimHeaders, null, null, senderEmail);
@@ -2392,7 +2616,7 @@ async function handleRuntimeAction(request, sender) {
                     const op = request.op || 'add'; // 'add' | 'remove'
                     const pattern = String(request.pattern || '').trim().toLowerCase();
                     if (!pattern) {
-                        return { error: L('err_invalid_list_pattern') };
+                        return { error: tr('err_invalid_list_pattern') };
                     }
 
                     const current = await getSettings();
@@ -2450,7 +2674,7 @@ async function handleRuntimeAction(request, sender) {
 
                 case 'OPEN_DIAGNOSTIC_MESSAGE': {
                     if (!messenger.messageDisplay || typeof messenger.messageDisplay.open !== 'function') {
-                        return { error: L('err_mailtabs_unavail') };
+                        return { error: tr('err_mailtabs_unavail') };
                     }
                     const rawId = Number(request.messageId);
                     const headerMsgId = String(request.headerMessageId || '').trim();
@@ -2479,7 +2703,7 @@ async function handleRuntimeAction(request, sender) {
                     }
 
                     if (!targetId) {
-                        return { error: L('err_diag_msg_not_found') };
+                        return { error: tr('err_diag_msg_not_found') };
                     }
 
                     await messenger.messageDisplay.open({ messageId: targetId });

@@ -13,6 +13,8 @@ const quickDryRunToggle = document.getElementById('quickDryRunToggle');
 const scanBanner = document.getElementById('scanBanner');
 const scanText = document.getElementById('scanText');
 const scanProgressFill = document.getElementById('scanProgressFill');
+const togglePauseScanBtn = document.getElementById('togglePauseScanBtn');
+const cancelScanBtn = document.getElementById('cancelScanBtn');
 const statusMsg = document.getElementById('statusMsg');
 const popupLogList = document.getElementById('popupLogList');
 const logSummary = document.getElementById('logSummary');
@@ -59,6 +61,11 @@ function updateScanBanner(scanState) {
         scanBanner.classList.add('hidden');
         scanFolderBtn.disabled = false;
         scanSelectedBtn.disabled = false;
+        if (togglePauseScanBtn) {
+            togglePauseScanBtn.disabled = false;
+            togglePauseScanBtn.textContent = t('opt_scan_pause_btn', {}, currentLang);
+        }
+        if (cancelScanBtn) cancelScanBtn.disabled = false;
         return;
     }
 
@@ -66,13 +73,25 @@ function updateScanBanner(scanState) {
     scanFolderBtn.disabled = true;
     scanSelectedBtn.disabled = true;
     const pct = scanState.total > 0 ? Math.round((scanState.processed / scanState.total) * 100) : 0;
-    scanText.textContent = t('popup_scan_progress', {
+    const isPaused = Boolean(scanState.paused);
+    const isCancelled = Boolean(scanState.cancelled);
+    scanText.textContent = t(isPaused ? 'opt_scan_paused' : 'popup_scan_progress', {
         source: scanState.sourceName,
         processed: scanState.processed,
         total: scanState.total,
         spam: scanState.spamCount
     }, currentLang);
     scanProgressFill.style.width = `${pct}%`;
+
+    if (togglePauseScanBtn) {
+        togglePauseScanBtn.disabled = isCancelled;
+        togglePauseScanBtn.textContent = t(isPaused ? 'opt_scan_resume_btn' : 'opt_scan_pause_btn', {}, currentLang);
+    }
+    if (cancelScanBtn) {
+        cancelScanBtn.disabled = isCancelled;
+        cancelScanBtn.title = t('opt_scan_cancel_btn', {}, currentLang);
+        cancelScanBtn.setAttribute('aria-label', cancelScanBtn.title);
+    }
 }
 
 /**
@@ -397,9 +416,31 @@ scanFolderBtn.addEventListener('click', async () => {
         showStatus(t('popup_status_folder_err', { error: (res && res.error) || t('conn_error_short', {}, currentLang) }, currentLang), true);
         return;
     }
+    if (res.cancelled) {
+        showStatus(t('scan_cancelled', { processed: res.processed, total: res.total, spam: res.spamCount }, currentLang));
+        await refreshState();
+        return;
+    }
     showStatus(t('popup_status_folder_done', { processed: res.processed, spam: res.spamCount }, currentLang));
     await refreshState();
 });
+
+if (togglePauseScanBtn) {
+    togglePauseScanBtn.addEventListener('click', async () => {
+        const res = await sendToBackground({ action: 'TOGGLE_PAUSE_SCAN' });
+        if (res && res.scanState) {
+            updateScanBanner(res.scanState);
+        }
+    });
+}
+if (cancelScanBtn) {
+    cancelScanBtn.addEventListener('click', async () => {
+        const res = await sendToBackground({ action: 'CANCEL_SCAN' });
+        if (res && res.scanState) {
+            updateScanBanner(res.scanState);
+        }
+    });
+}
 
 // Triggers manual validation scan of currently highlighted/selected messages in Thunderbird
 scanSelectedBtn.addEventListener('click', async () => {

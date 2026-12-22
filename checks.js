@@ -17,7 +17,7 @@ class HeaderAnomalyDetector {
                 count: 0,
                 delta: 0,
                 indicators: [],
-                info: L('info_ha_no_headers')
+                info: tr('info_ha_no_headers')
             };
         }
 
@@ -56,7 +56,7 @@ class HeaderAnomalyDetector {
                 count,
                 delta,
                 indicators,
-                info: L('info_ha_detected', { indicators: indicators.join(' | ') })
+                info: tr('info_ha_detected', { indicators: indicators.join(' | ') })
             };
         }
 
@@ -65,7 +65,7 @@ class HeaderAnomalyDetector {
             count: 0,
             delta: 0,
             indicators: [],
-            info: L('info_ha_none')
+            info: tr('info_ha_none')
         };
     }
 
@@ -84,7 +84,7 @@ class HeaderAnomalyDetector {
             if (rDom) replyDomains.push(rDom);
         }
         if (replyDomains.length > 0 && rootDomain && !replyDomains.includes(rootDomain)) {
-            return L('info_ha_reply_to', { replyDomain: replyDomains[0] });
+            return tr('info_ha_reply_to', { replyDomain: replyDomains[0] });
         }
         return null;
     }
@@ -95,7 +95,7 @@ class HeaderAnomalyDetector {
     static checkIprevFail(headers) {
         const authRes = [].concat(headers['authentication-results'] || []).join(' \n ');
         if (authRes && /\biprev\s*=\s*fail\b/i.test(authRes)) {
-            return L('info_ha_iprev_fail');
+            return tr('info_ha_iprev_fail');
         }
         return null;
     }
@@ -123,7 +123,7 @@ class HeaderAnomalyDetector {
             const candidate = dm[1].toLowerCase();
             const candRoot = getRegistrableDomain(candidate);
             if (candRoot && candRoot !== rootDomain && !rootDomain.endsWith(candRoot)) {
-                return L('info_ha_foreign_from', { found: candidate });
+                return tr('info_ha_foreign_from', { found: candidate });
             }
         }
 
@@ -136,7 +136,7 @@ class HeaderAnomalyDetector {
                 const candidate = (lm[1] || lm[2] || '').toLowerCase();
                 const candRoot = getRegistrableDomain(candidate);
                 if (candRoot && candRoot !== rootDomain && !rootDomain.endsWith(candRoot)) {
-                    return L('info_ha_foreign_from', { found: candidate });
+                    return tr('info_ha_foreign_from', { found: candidate });
                 }
             }
         }
@@ -158,7 +158,7 @@ class HeaderAnomalyDetector {
         const hasBrokenTemplateId = /__(?:Date|Time|Email|Recipient|Token)\b|\{\{[^}]+\}\}|<LYRIS-[^>]*__/i.test(messageId);
 
         if ((claimsPersonalClient && hasBulkHeaders) || hasBrokenTemplateId) {
-            return L('info_ha_mailer_template');
+            return tr('info_ha_mailer_template');
         }
         return null;
     }
@@ -170,7 +170,7 @@ class HeaderAnomalyDetector {
         const xSpamFlag = [].concat(headers['x-spam-flag'] || []).join(' ');
         const uiReport = [].concat(headers['ui-inboundreport'] || []).join(' ');
         if (/^\s*yes\b/i.test(xSpamFlag) || /^\s*junk:/i.test(uiReport)) {
-            return L('info_ha_server_spam');
+            return tr('info_ha_server_spam');
         }
         return null;
     }
@@ -195,7 +195,7 @@ class SpamKitDetector {
         const dnsIndicators = [];
 
         if (SpamKitDetector.hasGeneratorDmarc(dmarcRes, cleanDom)) {
-            dnsIndicators.push(L('info_kit_dmarc'));
+            dnsIndicators.push(tr('info_kit_dmarc'));
         }
 
         const hasSelfMx10 = SpamKitDetector.hasSelfMx10(mxRecordData, cleanDom);
@@ -203,31 +203,31 @@ class SpamKitDetector {
         const isRawIpSpf = SpamKitDetector.isRawIpSpfTemplate(cleanSpf);
 
         if (hasSelfMx10 && isRawIpSpf) {
-            dnsIndicators.push(L('info_kit_mx_spf'));
+            dnsIndicators.push(tr('info_kit_mx_spf'));
         }
 
         if (isRawIpSpf) {
             const dupIp = SpamKitDetector.findDuplicateARecordIp(aRecordIps, cleanSpf);
             if (dupIp) {
-                dnsIndicators.push(L('info_kit_dup_ip', { ip: dupIp }));
+                dnsIndicators.push(tr('info_kit_dup_ip', { ip: dupIp }));
             }
 
             const snowshoe = SpamKitDetector.findSnowshoePrefix(cleanSpf);
             if (snowshoe) {
-                dnsIndicators.push(L('info_kit_snowshoe', snowshoe));
+                dnsIndicators.push(tr('info_kit_snowshoe', snowshoe));
             }
         }
 
         const subPrefix = SpamKitDetector.findDisposableSubdomain(cleanDom, rootDom, hasSelfMx10);
         if (subPrefix) {
-            dnsIndicators.push(L('info_kit_subdomain', { sub: subPrefix }));
+            dnsIndicators.push(tr('info_kit_subdomain', { sub: subPrefix }));
         }
 
         if (dnsIndicators.length >= 2) {
             return {
                 detected: true,
                 indicators: dnsIndicators,
-                info: L('info_kit_detected', { indicators: dnsIndicators.join(' + ') })
+                info: tr('info_kit_detected', { indicators: dnsIndicators.join(' + ') })
             };
         }
 
@@ -235,8 +235,8 @@ class SpamKitDetector {
             detected: false,
             indicators: dnsIndicators,
             info: dnsIndicators.length > 0
-                ? L('info_kit_single', { indicator: dnsIndicators[0] })
-                : L('info_kit_clean')
+                ? tr('info_kit_single', { indicator: dnsIndicators[0] })
+                : tr('info_kit_clean')
         };
     }
 
@@ -353,7 +353,7 @@ class DomainValidator {
                 hasDNSSEC: false,
                 aRecordIps: []
             };
-            const dohOffInfo = L('info_doh_optin_off');
+            const dohOffInfo = tr('info_doh_optin_off');
             for (const key of ['domainExists', 'dnssec', 'mx', 'spf', 'dkim', 'dmarc']) {
                 this.checks[key] = { enabled: false, passed: null, scoreDelta: 0, info: dohOffInfo };
             }
@@ -362,13 +362,13 @@ class DomainValidator {
         if (allowRdap) {
             await this.runCheck('domainAge', () => this.evalDomainAge());
         } else {
-            this.checks.domainAge = { enabled: false, passed: null, scoreDelta: 0, info: L('info_rdap_optin_off') };
+            this.checks.domainAge = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_rdap_optin_off') };
         }
 
         if (allowDoH) {
             await this.runCheck('dnsbl', () => this.evalDnsbl());
         } else {
-            this.checks.dnsbl = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+            this.checks.dnsbl = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
         }
 
         // spfIpMatch still evaluates local Authentication-Results headers even without DoH
@@ -377,7 +377,7 @@ class DomainValidator {
         if (allowDoH) {
             this.runSyncCheck('spamKitFingerprint', () => this.evalSpamKit());
         } else {
-            this.checks.spamKitFingerprint = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+            this.checks.spamKitFingerprint = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
         }
 
         // headerAnomalies is always 100% local (zero network calls)
@@ -386,7 +386,7 @@ class DomainValidator {
         if (allowDoH) {
             await this.runCheck('websiteDns', () => evaluateWebsiteDns(this.domain, this.dns.hasARecord, this.dns.hasAAAARecord));
         } else {
-            this.checks.websiteDns = { enabled: false, passed: null, scoreDelta: 0, info: L('info_doh_optin_off') };
+            this.checks.websiteDns = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
         }
 
         return {
@@ -404,7 +404,7 @@ class DomainValidator {
                 enabled: true,
                 passed: true,
                 scoreDelta: 0,
-                info: L('info_whitelisted', { rule: whiteMatch })
+                info: tr('info_whitelisted', { rule: whiteMatch })
             };
             return {
                 score: 0,
@@ -422,7 +422,7 @@ class DomainValidator {
                 enabled: true,
                 passed: false,
                 scoreDelta: -1000,
-                info: L('info_blacklisted', { rule: blackMatch })
+                info: tr('info_blacklisted', { rule: blackMatch })
             };
             return {
                 score: -1000,
@@ -470,7 +470,7 @@ class DomainValidator {
     runSyncCheck(key, evaluator, disabledPassed = null) {
         const checkCfg = this.cfg[key];
         if (!checkCfg || !checkCfg.enabled) {
-            this.checks[key] = { enabled: false, passed: disabledPassed, scoreDelta: 0, info: L('status_disabled') };
+            this.checks[key] = { enabled: false, passed: disabledPassed, scoreDelta: 0, info: tr('status_disabled') };
             return;
         }
         const res = evaluator(checkCfg);
@@ -487,7 +487,7 @@ class DomainValidator {
     async runCheck(key, asyncEvaluator, disabledPassed = null) {
         const checkCfg = this.cfg[key];
         if (!checkCfg || !checkCfg.enabled) {
-            this.checks[key] = { enabled: false, passed: disabledPassed, scoreDelta: 0, info: L('status_disabled') };
+            this.checks[key] = { enabled: false, passed: disabledPassed, scoreDelta: 0, info: tr('status_disabled') };
             return;
         }
         const res = await asyncEvaluator(checkCfg);
@@ -512,15 +512,15 @@ class DomainValidator {
                 passed: domainExists,
                 scoreDelta: delta,
                 info: domainExists
-                    ? L('info_dns_active', { records: [hasARecord ? 'A' : null, hasAAAARecord ? 'AAAA' : null, hasMXRecord ? 'MX' : null].filter(Boolean).join('/') })
-                    : (isNxDomain ? L('info_nxdomain') : L('info_no_a_aaaa_mx'))
+                    ? tr('info_dns_active', { records: [hasARecord ? 'A' : null, hasAAAARecord ? 'AAAA' : null, hasMXRecord ? 'MX' : null].filter(Boolean).join('/') })
+                    : (isNxDomain ? tr('info_nxdomain') : tr('info_no_a_aaaa_mx'))
             };
             if (!domainExists && checkCfg.stopOnFail !== false) {
                 console.log('The domain has no A/AAAA/MX record or does not exist:', this.domain);
                 return true;
             }
         } else {
-            this.checks.domainExists = { enabled: false, passed: domainExists, scoreDelta: 0, info: L('status_disabled') };
+            this.checks.domainExists = { enabled: false, passed: domainExists, scoreDelta: 0, info: tr('status_disabled') };
         }
         return false;
     }
@@ -533,7 +533,7 @@ class DomainValidator {
         return {
             passed: hasDNSSEC,
             delta: hasDNSSEC ? 0 : Number(this.cfg.dnssec.score ?? -10),
-            info: hasDNSSEC ? L('info_dnssec_valid') : L('info_dnssec_none')
+            info: hasDNSSEC ? tr('info_dnssec_valid') : tr('info_dnssec_none')
         };
     }
 
@@ -545,7 +545,7 @@ class DomainValidator {
         return {
             passed: hasMXRecord,
             delta: hasMXRecord ? 0 : Number(this.cfg.mx.score ?? -20),
-            info: hasMXRecord ? L('info_mx_present', { count: mxRecordData.Answer.length }) : L('info_mx_none')
+            info: hasMXRecord ? tr('info_mx_present', { count: mxRecordData.Answer.length }) : tr('info_mx_none')
         };
     }
 
@@ -565,7 +565,7 @@ class DomainValidator {
             return {
                 passed: hasSPF,
                 delta: hasSPF ? 0 : Number(checkCfg.score ?? -50),
-                info: hasSPF ? this.spfRecord.replace(/"/g, '') : L('info_spf_none')
+                info: hasSPF ? this.spfRecord.replace(/"/g, '') : tr('info_spf_none')
             };
         });
     }
@@ -577,7 +577,7 @@ class DomainValidator {
             return {
                 passed: false,
                 delta: Number(this.cfg.dkim.score ?? -20),
-                info: L('info_dkim_no_header')
+                info: tr('info_dkim_no_header')
             };
         }
         const dkimDomain = dkimInfo.domain || this.domain;
@@ -590,8 +590,8 @@ class DomainValidator {
             passed: hasDKIM,
             delta: hasDKIM ? 0 : Number(this.cfg.dkim.score ?? -20),
             info: hasDKIM
-                ? L('info_dkim_found', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
-                : L('info_dkim_missing', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
+                ? tr('info_dkim_found', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
+                : tr('info_dkim_missing', { query: `${dkimInfo.selector}._domainkey.${dkimDomain}` })
         };
     }
 
@@ -605,18 +605,18 @@ class DomainValidator {
         this.runSyncCheck('dmarc', (checkCfg) => {
             const penalizeNone = checkCfg.penalizeNone !== false;
             let passed = false;
-            let info = L('info_dmarc_none');
+            let info = tr('info_dmarc_none');
 
             if (this.dmarcRes && this.dmarcRes.record) {
                 if (this.dmarcRes.policy === 'reject' || this.dmarcRes.policy === 'quarantine') {
                     passed = true;
-                    info = L('info_dmarc_active', { policy: this.dmarcRes.policy });
+                    info = tr('info_dmarc_active', { policy: this.dmarcRes.policy });
                 } else if (this.dmarcRes.policy === 'none') {
                     passed = !penalizeNone;
-                    info = penalizeNone ? L('info_dmarc_p_none_penalized') : L('info_dmarc_p_none_ok');
+                    info = penalizeNone ? tr('info_dmarc_p_none_penalized') : tr('info_dmarc_p_none_ok');
                 } else {
                     passed = true;
-                    info = L('info_dmarc_present', { record: this.dmarcRes.record });
+                    info = tr('info_dmarc_present', { record: this.dmarcRes.record });
                 }
             }
             return {
@@ -634,7 +634,7 @@ class DomainValidator {
             return {
                 passed: true,
                 delta: 0,
-                info: L('info_rdap_unavailable', { reason: ageRes.reason || L('info_rdap_skipped') })
+                info: tr('info_rdap_unavailable', { reason: ageRes.reason || tr('info_rdap_skipped') })
             };
         }
         const isOldEnough = ageRes.ageDays >= minAgeDays;
@@ -643,8 +643,8 @@ class DomainValidator {
             passed: isOldEnough,
             delta: isOldEnough ? 0 : Number(this.cfg.domainAge.score ?? -40),
             info: isOldEnough
-                ? L('info_age_ok', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
-                : L('info_age_young', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
+                ? tr('info_age_ok', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
+                : tr('info_age_young', { days: ageRes.ageDays, date: regDateShort, min: minAgeDays })
         };
     }
 
@@ -654,7 +654,7 @@ class DomainValidator {
         const providers = (this.cfg.dnsbl && this.cfg.dnsbl.providers) || (DEFAULT_SETTINGS.checks.dnsbl && DEFAULT_SETTINGS.checks.dnsbl.providers);
         const activeProvidersCount = Object.values(providers || {}).filter(Boolean).length;
         if (activeProvidersCount === 0) {
-            return { passed: true, delta: 0, info: L('status_disabled') };
+            return { passed: true, delta: 0, info: tr('status_disabled') };
         }
         const minHits = Math.max(1, Number(this.cfg.dnsbl.minHits ?? 1));
         const blRes = await checkDNSBL(this.domain, ipToCheck, providers);
@@ -663,11 +663,11 @@ class DomainValidator {
 
         let info;
         if (hitCount === 0) {
-            info = ipToCheck ? L('info_dnsbl_clean_ip', { ip: ipToCheck }) : L('info_dnsbl_clean_dom');
+            info = ipToCheck ? tr('info_dnsbl_clean_ip', { ip: ipToCheck }) : tr('info_dnsbl_clean_dom');
         } else if (passed) {
-            info = L('info_dnsbl_below_min', { count: hitCount, min: minHits, lists: blRes.lists.join('; ') });
+            info = tr('info_dnsbl_below_min', { count: hitCount, min: minHits, lists: blRes.lists.join('; ') });
         } else {
-            info = L('info_dnsbl_listed', { lists: blRes.lists.join('; ') });
+            info = tr('info_dnsbl_listed', { lists: blRes.lists.join('; ') });
         }
         return {
             passed,
