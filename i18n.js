@@ -89,7 +89,7 @@ const I18N_MESSAGES = {
 
         // Options Page UI
         opt_page_title: 'Spam Shield – Konfiguration & Live-Diagnose',
-        opt_header_title: '🛡️ Spam Shield – Konfiguration & Live-Diagnose',
+        opt_header_title: 'Spam Shield – Konfiguration & Live-Diagnose',
         opt_header_subtitle: 'Konfiguriere Prüfregeln, Whitelist/Blacklist & Score-Gewichtungen, starte manuelle Ordnerprüfungen und überwache die letzten Bewertungen in Echtzeit.',
         opt_clear_cache_btn: '🔄 DNS/RDAP-Cache leeren',
         opt_clear_cache_title: 'Leert den In-Memory-Cache für DNS- und RDAP-Abfragen',
@@ -489,7 +489,7 @@ const I18N_MESSAGES = {
 
         // Options Page UI
         opt_page_title: 'Spam Shield – Configuration & Live Diagnostics',
-        opt_header_title: '🛡️ Spam Shield – Configuration & Live Diagnostics',
+        opt_header_title: 'Spam Shield – Configuration & Live Diagnostics',
         opt_header_subtitle: 'Configure validation rules, Whitelist/Blacklist & score weights, run manual folder scans, and monitor recent evaluations in real time.',
         opt_clear_cache_btn: '🔄 Clear DNS/RDAP Cache',
         opt_clear_cache_title: 'Clears the in-memory cache for DNS and RDAP lookups',
