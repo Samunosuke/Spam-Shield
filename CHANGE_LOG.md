@@ -27,6 +27,7 @@ All notable changes to **Spam Shield** are documented in this file.
 - **Configurable & Persistent DNS/RDAP Cache (`background.js`, `options.html`, `options.js`, `i18n.js`):**
   - Added persistent caching in `storage.local` with debounced writes (2s), TTL expiry pruning, and max-entry eviction (`persist: true`, DNS TTL `60` min, RDAP TTL `1440` min, max `1000` entries per cache).
   - Recomputes RDAP `ageDays` dynamically from cached `regDate` and exposes cache settings in Advanced Mode under `#settings`.
+  - Skips the 50 ms per-message scan throttle whenever a message is evaluated solely from cache/local checks (no live DoH/RDAP fetch).
 
 ### Changed
 - **Thunderbird-Style Sidebar Navigation in Options (`options.html`, `options.js`, `styles.css`, `i18n.js`):**

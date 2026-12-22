@@ -20,6 +20,7 @@ const g_DNS_CACHE = new Map();
 const g_RDAP_CACHE = new Map();
 const g_CACHE_STORAGE_KEYS = { dns: 'dnsCache', rdap: 'rdapCache' };
 let g_CACHE_PERSIST_TIMER = null;
+let g_NETWORK_REQUEST_COUNT = 0;
 let g_CACHE_CONFIG = {
     persist: true,
     dnsTtlMs: 60 * 60 * 1000,       // 60 minutes
@@ -1392,6 +1393,7 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
                 }
             }
 
+            const netBefore = g_NETWORK_REQUEST_COUNT;
             try {
                 // Per-message safety timeout: max 15 seconds per email so one bad query never blocks the scan
                 const res = await Promise.race([
@@ -1412,8 +1414,10 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
                 break;
             }
 
-            // Yield 50ms between messages so the event loop stays responsive and DoH/RDAP servers are not hammered
-            await new Promise(r => setTimeout(r, 50));
+            // Only throttle (50ms) when this message triggered at least one live network request
+            if (g_NETWORK_REQUEST_COUNT > netBefore) {
+                await new Promise(r => setTimeout(r, 50));
+            }
         }
     } finally {
         const wasCancelled = g_SCAN_CONTROL.cancelled;
@@ -1740,6 +1744,7 @@ async function getRdapTldMap() {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 4000);
         try {
+            g_NETWORK_REQUEST_COUNT += 1;
             const response = await fetch(g_IANA_RDAP_BOOTSTRAP_URL, { signal: controller.signal });
             clearTimeout(timeoutId);
             if (!response.ok) {
@@ -1819,6 +1824,7 @@ async function getDomainAgeRDAP(domain) {
 
     try {
         const url = `${rdapBaseUrl}domain/${encodeURIComponent(rootDomain)}`;
+        g_NETWORK_REQUEST_COUNT += 1;
         const response = await fetch(url, {
             signal: controller.signal
         });
@@ -2290,6 +2296,7 @@ async function getDNSEntry(domain, type, returnRawStatus = false) {
         const timeoutId = setTimeout(() => controller.abort(), 4000);
 
         try {
+            g_NETWORK_REQUEST_COUNT += 1;
             const response = await fetch(url, { headers, signal: controller.signal });
             clearTimeout(timeoutId);
             if (!response.ok) {
