@@ -322,6 +322,7 @@ class DomainValidator {
 
         const allowDoH = this.settings.enableDoHLookups === true;
         const allowRdap = this.settings.enableRdapLookups === true;
+        const dohOffInfo = tr('info_doh_optin_off');
 
         if (allowDoH) {
             this.dns = await this.fetchBaseDns();
@@ -337,10 +338,6 @@ class DomainValidator {
 
             this.runSyncCheck('dnssec', () => this.evalDnssec(), this.dns.hasDNSSEC);
             this.runSyncCheck('mx', () => this.evalMx(), this.dns.hasMXRecord);
-
-            await this.runSpf();
-            await this.runCheck('dkim', () => this.evalDkim());
-            await this.runDmarc();
         } else {
             this.dns = {
                 aRecordData: null,
@@ -353,41 +350,38 @@ class DomainValidator {
                 hasDNSSEC: false,
                 aRecordIps: []
             };
-            const dohOffInfo = tr('info_doh_optin_off');
-            for (const key of ['domainExists', 'dnssec', 'mx', 'spf', 'dkim', 'dmarc']) {
+            for (const key of ['domainExists', 'dnssec', 'mx', 'spf', 'dkim', 'dmarc', 'dnsbl', 'spamKitFingerprint', 'websiteDns']) {
                 this.checks[key] = { enabled: false, passed: null, scoreDelta: 0, info: dohOffInfo };
             }
         }
 
+        // Run independent network checks concurrently (HTTP/2 multiplexed on Cloudflare DoH)
+        const parallelTasks = [];
+        if (allowDoH) {
+            parallelTasks.push(
+                this.runSpf(),
+                this.runCheck('dkim', () => this.evalDkim()),
+                this.runDmarc(),
+                this.runCheck('dnsbl', () => this.evalDnsbl()),
+                this.runCheck('websiteDns', () => evaluateWebsiteDns(this.domain, this.dns.hasARecord, this.dns.hasAAAARecord))
+            );
+        }
         if (allowRdap) {
-            await this.runCheck('domainAge', () => this.evalDomainAge());
+            parallelTasks.push(this.runCheck('domainAge', () => this.evalDomainAge()));
         } else {
             this.checks.domainAge = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_rdap_optin_off') };
         }
 
-        if (allowDoH) {
-            await this.runCheck('dnsbl', () => this.evalDnsbl());
-        } else {
-            this.checks.dnsbl = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
+        if (parallelTasks.length > 0) {
+            await Promise.all(parallelTasks);
         }
 
-        // spfIpMatch still evaluates local Authentication-Results headers even without DoH
+        // Dependent / local synchronous checks
         this.runSyncCheck('spfIpMatch', () => this.evalSpfIpMatch());
-
         if (allowDoH) {
             this.runSyncCheck('spamKitFingerprint', () => this.evalSpamKit());
-        } else {
-            this.checks.spamKitFingerprint = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
         }
-
-        // headerAnomalies is always 100% local (zero network calls)
         this.runSyncCheck('headerAnomalies', () => this.evalHeaderAnomalies());
-
-        if (allowDoH) {
-            await this.runCheck('websiteDns', () => evaluateWebsiteDns(this.domain, this.dns.hasARecord, this.dns.hasAAAARecord));
-        } else {
-            this.checks.websiteDns = { enabled: false, passed: null, scoreDelta: 0, info: tr('info_doh_optin_off') };
-        }
 
         return {
             score: this.score,

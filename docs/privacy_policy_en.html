@@ -1,5 +1,5 @@
 <strong>Spam Shield for Thunderbird &ndash; Privacy Policy</strong>
-<em>Last updated: November 2026</em>
+<em>Last updated: December 2026</em>
 
 <strong>1. General Principles</strong>
 <strong>Spam Shield</strong> is committed to protecting your privacy. The add-on operates locally within your Thunderbird mail client. It does not track you, does not include any analytics or advertising frameworks, and never collects, sells, or shares personal data with the author or third parties for marketing or profiling purposes.
@@ -10,11 +10,11 @@
 <strong>3. Data Processed &amp; Stored Locally</strong>
 <ul>
   <li><strong>Email Sender &amp; Headers:</strong> To evaluate incoming or manually scanned emails, the add-on reads the sender address/domain and relevant headers (<code>DKIM-Signature</code>, <code>Received</code>, <code>Authentication-Results</code>, <code>From</code>, <code>Reply-To</code>, <code>Return-Path</code>).</li>
-  <li><strong>Settings &amp; Diagnostic Logs:</strong> Your filter configuration, custom Whitelist/Blacklist patterns, and recent evaluation diagnostics are stored exclusively in Thunderbird's local extension storage (<code>storage.local</code>) on your device. This stored data never leaves your computer.</li>
+  <li><strong>Settings, Diagnostic Logs &amp; Cache:</strong> Your filter configuration, custom Whitelist/Blacklist patterns, recent evaluation diagnostics, and the optional DNS/RDAP cache are stored exclusively in Thunderbird's local extension storage (<code>storage.local</code>) on your device. This stored data never leaves your computer.</li>
 </ul>
 
-<strong>4. External Network Queries (Encrypted via HTTPS)</strong>
-To verify sender domain authenticity and reputation, the add-on performs direct, encrypted (<code>https://</code>) queries to the following external services when evaluating an email (subject to your enabled checks and local in-memory caching):
+<strong>4. External Network Queries (Optional / Opt-In, Encrypted via HTTPS)</strong>
+All external network lookups are <strong>optional and disabled by default (opt-in)</strong>. Unless you explicitly enable them in the add-on settings, Spam Shield operates strictly locally with zero outbound network requests. Only after you opt in does the add-on perform direct, encrypted (<code>https://</code>) queries to the following services (subject to your enabled checks and local cache):
 <ol>
   <li><strong>DNS-over-HTTPS (<code>https://cloudflare-dns.com/dns-query</code>):</strong>
     <ul>

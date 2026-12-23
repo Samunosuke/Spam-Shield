@@ -1,5 +1,5 @@
 <strong>Spam Shield f&uuml;r Thunderbird &ndash; Datenschutzerkl&auml;rung</strong>
-<em>Stand: November 2026</em>
+<em>Stand: Dezember 2026</em>
 
 <strong>1. Grunds&auml;tzliches</strong>
 <strong>Spam Shield</strong> sch&uuml;tzt Ihre Privatsph&auml;re. Die Erweiterung arbeitet lokal in Ihrem Thunderbird-Mailprogramm. Es werden keine Telemetrie- oder Analysedaten erhoben, keine Werbung ausgespielt und keinerlei personenbezogene Daten gesammelt, verkauft oder an Dritte zu Werbe- oder Analysezwecken weitergegeben.
@@ -10,11 +10,11 @@
 <strong>3. Lokal verarbeitete und gespeicherte Daten</strong>
 <ul>
   <li><strong>Absender &amp; E-Mail-Header:</strong> Zur Bewertung eingehender oder manuell gepr&uuml;fter E-Mails liest das Add-on die Absender-Domain sowie relevante Header (<code>DKIM-Signature</code>, <code>Received</code>, <code>Authentication-Results</code>, <code>From</code>, <code>Reply-To</code>, <code>Return-Path</code>) lokal aus.</li>
-  <li><strong>Einstellungen &amp; Diagnose-Protokoll:</strong> S&auml;mtliche Filtereinstellungen, eigene Whitelist-/Blacklist-Eintr&auml;ge und die letzten Bewertungsergebnisse werden ausschlie&szlig;lich im lokalen Speicher von Thunderbird (<code>storage.local</code>) auf Ihrem Ger&auml;t gespeichert und verlassen Ihren Rechner nicht.</li>
+  <li><strong>Einstellungen, Diagnose-Protokoll &amp; Cache:</strong> S&auml;mtliche Filtereinstellungen, eigene Whitelist-/Blacklist-Eintr&auml;ge, die letzten Bewertungsergebnisse sowie der optionale DNS-/RDAP-Zwischenspeicher werden ausschlie&szlig;lich im lokalen Speicher von Thunderbird (<code>storage.local</code>) auf Ihrem Ger&auml;t gespeichert und verlassen Ihren Rechner nicht.</li>
 </ul>
 
-<strong>4. Externe Netzwerkabfragen (ausschlie&szlig;lich verschl&uuml;sselt per HTTPS)</strong>
-Zur technischen Pr&uuml;fung der Absender-Domain f&uuml;hrt das Add-on verschl&uuml;sselte (<code>https://</code>) Online-Abfragen an folgende Dienste durch (abh&auml;ngig von den aktivierten Pr&uuml;fmodulen und einem lokalen Zwischenspeicher):
+<strong>4. Externe Netzwerkabfragen (optional / Opt-In, verschl&uuml;sselt per HTTPS)</strong>
+Alle externen Abfragen sind <strong>optional und standardm&auml;&szlig;ig deaktiviert (Opt-In)</strong>. Solange sie in den Einstellungen nicht ausdr&uuml;cklich aktiviert werden, arbeitet Spam Shield vollst&auml;ndig lokal ohne Netzwerkzugriffe. Erst nach Ihrer ausdr&uuml;cklichen Aktivierung f&uuml;hrt das Add-on verschl&uuml;sselte (<code>https://</code>) Online-Abfragen an folgende Dienste durch (abh&auml;ngig von den aktivierten Pr&uuml;fmodulen und dem lokalen Cache):
 <ol>
   <li><strong>DNS-over-HTTPS (<code>https://cloudflare-dns.com/dns-query</code>):</strong>
     <ul>

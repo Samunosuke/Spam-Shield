@@ -477,7 +477,41 @@ async function getCachedEvaluation(message) {
 }
 
 /**
- * Saves an evaluation record for a message (pruning oldest entries beyond g_EVAL_CACHE_MAX).
+ * Schedules a debounced write of messageEvalCache to storage.local so bulk scans
+ * do not trigger a full IndexedDB flush on every single message.
+ */
+let g_EVAL_CACHE_PERSIST_TIMER = null;
+function scheduleEvalCachePersist() {
+    if (g_EVAL_CACHE_PERSIST_TIMER || !messenger.storage || !messenger.storage.local) {
+        return;
+    }
+    g_EVAL_CACHE_PERSIST_TIMER = setTimeout(() => {
+        flushEvalCache().catch(() => {});
+    }, 1500);
+}
+
+/**
+ * Immediately persists any pending messageEvalCache changes to storage.local.
+ * @returns {Promise<void>}
+ */
+async function flushEvalCache() {
+    if (g_EVAL_CACHE_PERSIST_TIMER) {
+        clearTimeout(g_EVAL_CACHE_PERSIST_TIMER);
+        g_EVAL_CACHE_PERSIST_TIMER = null;
+    }
+    if (!g_EVAL_CACHE || !messenger.storage || !messenger.storage.local) {
+        return;
+    }
+    try {
+        await messenger.storage.local.set({ messageEvalCache: g_EVAL_CACHE });
+    } catch (err) {
+        console.warn('Failed to save messageEvalCache:', err);
+    }
+}
+
+/**
+ * Saves an evaluation record for a message (pruning oldest entries beyond g_EVAL_CACHE_MAX)
+ * and persists it via a debounced storage.local write.
  * @param {object} message
  * @param {object} evalData
  */
@@ -496,13 +530,7 @@ async function setCachedEvaluation(message, evalData) {
         }
     }
 
-    if (messenger.storage && messenger.storage.local) {
-        try {
-            await messenger.storage.local.set({ messageEvalCache: cache });
-        } catch (err) {
-            console.warn('Failed to save messageEvalCache:', err);
-        }
-    }
+    scheduleEvalCachePersist();
 }
 
 const STATUS_COLORS = {
@@ -1076,23 +1104,86 @@ async function getSettings() {
  * @param {object} entry
  * @param {number} maxEntries
  */
-async function appendDiagnosticLog(entry, maxEntries = 100) {
+let g_DIAGNOSTIC_LOG = null;
+let g_DIAG_PERSIST_TIMER = null;
+let g_DIAG_NOTIFY_TIMER = null;
+
+/**
+ * Loads the diagnostic log into memory once from storage.local.
+ * @returns {Promise<Array<object>>}
+ */
+async function loadDiagnosticLog() {
+    if (Array.isArray(g_DIAGNOSTIC_LOG)) {
+        return g_DIAGNOSTIC_LOG;
+    }
     if (!messenger.storage || !messenger.storage.local) {
-        return;
+        g_DIAGNOSTIC_LOG = [];
+        return g_DIAGNOSTIC_LOG;
     }
     try {
         const data = await messenger.storage.local.get('diagnosticLog');
-        const log = Array.isArray(data.diagnosticLog) ? data.diagnosticLog : [];
-        log.unshift(entry);
-        const limit = Math.max(10, Number(maxEntries) || 100);
-        if (log.length > limit) {
-            log.length = limit;
-        }
-        await messenger.storage.local.set({ diagnosticLog: log });
-        notifyUI({ type: 'LOG_UPDATED', entry, scanState: g_SCAN_STATE });
+        g_DIAGNOSTIC_LOG = Array.isArray(data.diagnosticLog) ? data.diagnosticLog : [];
+    } catch {
+        g_DIAGNOSTIC_LOG = [];
+    }
+    return g_DIAGNOSTIC_LOG;
+}
+
+/**
+ * Schedules a debounced write of diagnosticLog to storage.local and a throttled UI notification.
+ */
+function scheduleDiagnosticLogPersist() {
+    if (!g_DIAG_PERSIST_TIMER && messenger.storage && messenger.storage.local) {
+        g_DIAG_PERSIST_TIMER = setTimeout(() => {
+            flushDiagnosticLog().catch(() => {});
+        }, 1000);
+    }
+    if (!g_DIAG_NOTIFY_TIMER) {
+        g_DIAG_NOTIFY_TIMER = setTimeout(() => {
+            g_DIAG_NOTIFY_TIMER = null;
+            notifyUI({ type: 'LOG_UPDATED', entry: g_DIAGNOSTIC_LOG && g_DIAGNOSTIC_LOG[0], scanState: g_SCAN_STATE });
+        }, 500);
+    }
+}
+
+/**
+ * Immediately persists any pending diagnosticLog changes to storage.local and notifies UI.
+ * @returns {Promise<void>}
+ */
+async function flushDiagnosticLog() {
+    if (g_DIAG_PERSIST_TIMER) {
+        clearTimeout(g_DIAG_PERSIST_TIMER);
+        g_DIAG_PERSIST_TIMER = null;
+    }
+    if (g_DIAG_NOTIFY_TIMER) {
+        clearTimeout(g_DIAG_NOTIFY_TIMER);
+        g_DIAG_NOTIFY_TIMER = null;
+    }
+    if (!Array.isArray(g_DIAGNOSTIC_LOG) || !messenger.storage || !messenger.storage.local) {
+        return;
+    }
+    try {
+        await messenger.storage.local.set({ diagnosticLog: g_DIAGNOSTIC_LOG });
+        notifyUI({ type: 'LOG_UPDATED', entry: g_DIAGNOSTIC_LOG[0] || null, scanState: g_SCAN_STATE });
     } catch (err) {
         console.warn('Failed to write diagnostic log:', err);
     }
+}
+
+/**
+ * Appends a diagnostic entry to the in-memory log (trimmed to maxEntries)
+ * and persists it via a debounced write to storage.local.
+ * @param {object} entry
+ * @param {number} maxEntries
+ */
+async function appendDiagnosticLog(entry, maxEntries = 100) {
+    const log = await loadDiagnosticLog();
+    log.unshift(entry);
+    const limit = Math.max(10, Number(maxEntries) || 100);
+    if (log.length > limit) {
+        log.length = limit;
+    }
+    scheduleDiagnosticLogPersist();
 }
 
 /**
@@ -1186,12 +1277,14 @@ function resolveFolderName(folder, message) {
 async function evaluateAndProcessMessage(message, folder, settings, source = 'auto') {
     const targetFolder = (folder && typeof folder === 'object') ? folder : (message.folder || null);
     const folderName = resolveFolderName(targetFolder, message);
+    const tStart = performance.now();
     console.log(`Validating ${message.author}:[${message.subject}] (messageID: ${message.id}...)`);
 
     try {
         const senderAddress = message.author || '';
         const senderEmail = await extractEmailFromAuthor(senderAddress);
         const domain = senderEmail ? getDomainFromAddress(senderEmail) : await extractDomainFromAuthor(senderAddress);
+        const tAfterExtract = performance.now();
         if (!domain) {
             console.warn(`Could not extract domain from sender address: ${senderAddress}`);
             await appendDiagnosticLog({
@@ -1231,9 +1324,11 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
             headers = null;
         }
         const dkimSig = headers ? headers['dkim-signature'] : null;
+        const tAfterHeaders = performance.now();
 
         // Perform detailed domain validation (passing full headers and senderEmail for Whitelist/Blacklist & SPF-IP)
         const result = await validateDomainDetailed(domain, dkimSig, settings, headers, senderEmail);
+        const tAfterValidate = performance.now();
         const { score, isSpam, checks } = result;
         console.log(`Validation score for ${domain} (messageID: ${message.id}): ${score} (threshold: ${settings.spamThreshold})`);
 
@@ -1295,6 +1390,14 @@ async function evaluateAndProcessMessage(message, folder, settings, source = 'au
             actionLabel,
             checks
         }, settings.maxLogEntries);
+        const tEnd = performance.now();
+        console.debug(
+            `[Perf] ${domain} (#${message.id}) total=${Math.round(tEnd - tStart)}ms ` +
+            `[extract=${Math.round(tAfterExtract - tStart)}ms, ` +
+            `headers=${Math.round(tAfterHeaders - tAfterExtract)}ms, ` +
+            `validate=${Math.round(tAfterValidate - tAfterHeaders)}ms, ` +
+            `save/log=${Math.round(tEnd - tAfterValidate)}ms]`
+        );
 
         return { isSpam, score, evalRecord };
     } catch (error) {
@@ -1425,6 +1528,8 @@ async function scanMessageList(msgList, folder = null, source = 'message-scan') 
         g_SCAN_STATE.running = false;
         g_SCAN_STATE.paused = false;
         g_SCAN_STATE.cancelled = wasCancelled;
+        await flushEvalCache();
+        await flushDiagnosticLog();
         notifyUI({ type: 'SCAN_COMPLETE', scanState: g_SCAN_STATE });
         broadcastBannerRefresh().catch(() => {});
     }
@@ -1490,7 +1595,13 @@ async function extractEmailFromAuthor(senderAddress) {
         return null;
     }
 
-    // Feature-detect parseMailboxString() (added in TB 137); falls back to regex parsing below on TB 128 ESR
+    // Fast synchronous extraction first (avoids ~150-500ms IPC overhead per message in bulk scans)
+    const fast = getEmailFromAddress(senderAddress);
+    if (fast) {
+        return fast;
+    }
+
+    // Feature-detect parseMailboxString() (added in TB 137) as fallback for unusual RFC 5322 formats
     if (messenger.messengerUtilities && typeof messenger.messengerUtilities.parseMailboxString === 'function') {
         try {
             const parsed = await messenger.messengerUtilities.parseMailboxString(senderAddress);
@@ -1502,8 +1613,7 @@ async function extractEmailFromAuthor(senderAddress) {
         }
     }
 
-    // Fallback for Thunderbird < 137 (and parseMailboxString errors)
-    return getEmailFromAddress(senderAddress);
+    return null;
 }
 
 /**
@@ -2500,11 +2610,11 @@ async function handleRuntimeAction(request, sender) {
 
                 case 'GET_STATE': {
                     const settings = await getSettings();
-                    const logData = messenger.storage ? await messenger.storage.local.get('diagnosticLog') : {};
+                    const log = await loadDiagnosticLog();
                     return {
                         settings: JSON.parse(JSON.stringify(settings)),
                         defaultSettings: cloneDefaults(),
-                        diagnosticLog: Array.isArray(logData.diagnosticLog) ? logData.diagnosticLog : [],
+                        diagnosticLog: log,
                         scanState: Object.assign({}, g_SCAN_STATE),
                         cacheSize: g_DNS_CACHE.size + g_RDAP_CACHE.size
                     };
@@ -2524,8 +2634,8 @@ async function handleRuntimeAction(request, sender) {
                 }
 
                 case 'CLEAR_LOG': {
-                    await messenger.storage.local.set({ diagnosticLog: [] });
-                    notifyUI({ type: 'LOG_UPDATED', entry: null, scanState: g_SCAN_STATE });
+                    g_DIAGNOSTIC_LOG = [];
+                    await flushDiagnosticLog();
                     return { success: true };
                 }
 
